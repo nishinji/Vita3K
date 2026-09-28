@@ -25,6 +25,7 @@
 #include <util/align.h>
 
 #include <util/log.h>
+#include <util/precise_sleep.h>
 
 #include <algorithm>
 #include <bit>
@@ -674,9 +675,23 @@ SceInt32 ThreadState::wait(WaitTarget target, Deadline deadline) {
 
 SceInt32 ThreadState::sleep(std::unique_lock<std::mutex> &lock, Deadline deadline) {
     const auto ended = [&] { return status != ThreadStatus::waiting; };
+    const auto timed_wait = [&] {
+        if ((wait_target.type & ~SCE_KERNEL_WAITTYPE_CB_BIT) != SCE_KERNEL_WAITTYPE_DELAY)
+            return cv.wait_until(lock, deadline, ended);
+        // condition variable timeouts can overshoot by 2 ms (Windows), which breaks games pacing frames with delays
+        constexpr auto coarse_margin = std::chrono::milliseconds(2);
+        const bool long_delay = deadline - Deadline::clock::now() >= std::chrono::milliseconds(1);
+        if (cv.wait_until(lock, deadline - coarse_margin, ended))
+            return true;
+        lock.unlock();
+        // spinning through short polling delays would waste a host core
+        util::sleep_until_precise(deadline, long_delay);
+        lock.lock();
+        return ended();
+    };
     if (deadline == Deadline::max()) {
         cv.wait(lock, ended);
-    } else if (!cv.wait_until(lock, deadline, ended)) {
+    } else if (!timed_wait()) {
         // A delay ends with 0, any other wait with WAIT_TIMEOUT, unless another ender came first
         // while the lock was dropped
         const bool delay = (wait_target.type & ~SCE_KERNEL_WAITTYPE_CB_BIT) == SCE_KERNEL_WAITTYPE_DELAY;
