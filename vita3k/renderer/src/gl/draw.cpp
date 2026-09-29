@@ -89,6 +89,24 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
         return;
     }
 
+    if (renderer.features.use_mask_bit && gxm_fragment_program.is_maskupdate && !renderer.mask_used) {
+        LOG_INFO("The game updates the mask, recompiling shaders with the mask test");
+        renderer.mask_used = true;
+        renderer.shader_version = fmt::format("v{}", shader::CURRENT_VERSION);
+        renderer.fragment_shader_cache.clear();
+        renderer.program_cache.clear();
+        // what is in flight was built without the mask test as well
+        renderer.pending_programs.clear();
+        renderer.worker_programs.clear();
+        renderer.shader_sources[0].clear();
+        renderer.shader_sources[1].clear();
+        {
+            std::lock_guard<std::mutex> guard(renderer.shader_translations_mutex);
+            renderer.shader_translations.clear();
+        }
+        context.last_draw_fragment_program_hash = {};
+    }
+
     renderer.apply_async_compilation();
 
     // Links already in flight are still polled after the setting is turned off
