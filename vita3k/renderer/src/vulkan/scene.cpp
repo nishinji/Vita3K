@@ -531,6 +531,8 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         context.is_first_scene_draw = false;
     }
 
+    context.state.surface_cache.note_draw_scissor(context.scissor);
+
     const bool uses_interlock = uses_framebuffer_fetch && context.state.features.support_shader_interlock && !masked_fetch;
     if (context.state.features.direct_fragcolor && !maskupdate && fragment_program_gxp.is_frag_color_used() && !context.record.color_input_pass)
         // the shader reads the color attachment, which the current render pass does not allow
