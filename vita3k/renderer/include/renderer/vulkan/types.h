@@ -317,6 +317,9 @@ struct VKContext : public renderer::Context {
     vk::Format current_color_format;
     vk::ImageView current_color_view;
     vk::ImageView current_ds_view;
+    // surfaces of the current scene (null when it has none), kept to retrieve the framebuffers again
+    SceGxmColorSurface *scene_color_surface = nullptr;
+    SceGxmDepthStencilSurface *scene_ds_surface = nullptr;
 
     bool is_recording = false;
     bool in_renderpass = false;
@@ -360,6 +363,9 @@ struct VKContext : public renderer::Context {
     void resolve_visibility_queries();
     // continue the scene in render passes that can read the color attachment (as an input attachment or a texture)
     void switch_to_color_input_pass();
+    // the color surface of the scene became a storage image, use it from now on
+    void refresh_scene_framebuffers();
+    void write_rendertarget_descriptors();
     void stop_recording(const SceGxmNotification &notif1, const SceGxmNotification &notif2, bool submit = true);
 
     // check (when the render target has macroblock set) if we are drawing to another block
