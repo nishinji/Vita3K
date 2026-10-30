@@ -42,6 +42,7 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTableWidgetItem>
+#include <QThread>
 #include <QThreadPool>
 #include <QTimer>
 #include <QVersionNumber>
@@ -251,6 +252,13 @@ void AppsListTable::repaint_icons() {
 
         icon_item->setData(Qt::DecorationRole, render_icon_pixmap(orig));
     }
+}
+
+AppsListTable::~AppsListTable() {
+    // a paused scan would otherwise keep the pool from finishing
+    m_size_scan_paused = false;
+    m_size_pool.clear();
+    m_size_pool.waitForDone();
 }
 
 void AppsListTable::adjust_icon_column() {
@@ -509,6 +517,9 @@ void AppsListTable::populate(const std::vector<app::AppEntry> &apps,
 
     for (const PendingSizeLoad &pending : pending_size_loads) {
         m_size_pool.start([this, pending]() {
+            while (m_size_scan_paused)
+                QThread::msleep(250);
+
             const quint64 size = directory_size(pending.app_dir);
             QMetaObject::invokeMethod(
                 this, [this, pending, size]() {
