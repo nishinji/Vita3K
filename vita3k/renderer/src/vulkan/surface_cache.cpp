@@ -1460,6 +1460,7 @@ Framebuffer &VKSurfaceCache::retrieve_framebuffer_handle(MemState &mem, SceGxmCo
     if (color) {
         color_result = retrieve_color_surface_for_framebuffer(mem, color);
     } else {
+        target->ensure_color(static_cast<VKContext *>(state.context)->prerender_cmd);
         color_result.view = target->color.view;
         color_result.base_image = &target->color;
     }
