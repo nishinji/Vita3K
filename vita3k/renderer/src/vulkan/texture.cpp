@@ -99,6 +99,9 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
         return;
     }
 
+    if (texture::translate_format(base_format) == vk::Format::eUndefined)
+        return;
+
     SceGxmTextureFormat &hint = is_vertex ? context.shader_hints.vertex_textures[index - SCE_GXM_MAX_TEXTURE_UNITS] : context.shader_hints.fragment_textures[index];
     if (hint != format) {
         // the shaders may differ
