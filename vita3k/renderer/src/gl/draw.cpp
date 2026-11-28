@@ -241,8 +241,26 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
     const std::size_t upload_count = expand_to_triangles ? (count > 2 ? (count - 2) * 3 : 0) : count;
     const std::size_t index_buffer_size = index_size * upload_count;
 
+    const bool use_float_blend_fb = use_raw_image && !context.record.is_maskupdate
+        && !fragment_program_gxp.is_frag_color_used()
+        && static_cast<const GLFragmentProgram *>(gxm_fragment_program.renderer_data.get())->blend_enabled;
+    GLuint float_blend_fb = 0;
+    if (use_float_blend_fb) {
+        float_blend_fb = renderer.surface_cache.retrieve_float_blend_framebuffer_handle(context.current_color_attachment, context.current_ds_attachment);
+        if (float_blend_fb) {
+            glBindFramebuffer(GL_FRAMEBUFFER, float_blend_fb);
+            if (features.support_texture_barrier)
+                glTextureBarrier();
+        }
+    }
+
     // Restore context for normal draws
     const auto restore_state = [&]() {
+        if (float_blend_fb) {
+            if (features.support_texture_barrier)
+                glTextureBarrier();
+            glBindFramebuffer(GL_FRAMEBUFFER, context.current_framebuffer);
+        }
         if (context.record.is_maskupdate) {
             sync_depth_data(context.record);
             sync_stencil_data(context.record, mem);

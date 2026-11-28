@@ -397,11 +397,13 @@ void set_context(GLState &state, GLContext &context, const MemState &mem, const 
     }
 
     GLuint current_color_attachment_handle = 0;
+    GLuint current_ds_attachment_handle = 0;
     std::uint16_t current_framebuffer_height = 0;
 
     context.current_framebuffer = state.surface_cache.retrieve_framebuffer_handle(
-        state, mem, color_surface_fin, ds_surface_fin, &current_color_attachment_handle, nullptr, &current_framebuffer_height);
+        state, mem, color_surface_fin, ds_surface_fin, &current_color_attachment_handle, &current_ds_attachment_handle, &current_framebuffer_height);
     context.current_color_attachment = current_color_attachment_handle;
+    context.current_ds_attachment = current_ds_attachment_handle;
     context.current_framebuffer_height = current_framebuffer_height;
     // with macroblock sync, each macroblock is written to memory before the next one is rendered
     const bool macroblock_sync = context.render_target && context.render_target->has_macroblock_sync;

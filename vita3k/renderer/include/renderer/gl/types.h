@@ -87,6 +87,7 @@ struct GLContext : public renderer::Context {
     GLuint last_draw_program{ 0 };
     GLuint current_framebuffer{ 0 };
     GLuint current_color_attachment{ 0 };
+    GLuint current_ds_attachment{ 0 };
     GLuint current_framebuffer_height{ 0 };
 
     std::pair<std::uint8_t *, std::size_t> vertex_uniform_buffer_storage_ptr{ nullptr, 0 };
