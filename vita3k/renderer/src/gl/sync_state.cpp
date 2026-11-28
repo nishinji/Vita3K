@@ -234,8 +234,8 @@ void sync_stencil_func(const GxmRecordState &state, const bool is_back_stencil) 
             return;
         face = GL_FRONT_AND_BACK;
     } else {
-        // the y flip makes the GXM front faces back faces for OpenGL, as for culling
-        face = is_back_stencil ? GL_FRONT : GL_BACK;
+        // In GXM, front faces are CW and back faces are CCW. The Y-flip turns GXM CW into OpenGL CCW (GL_FRONT).
+        face = is_back_stencil ? GL_BACK : GL_FRONT;
     }
     const GxmStencilStateOp &state_op = is_back_stencil ? state.back_stencil_state_op : state.front_stencil_state_op;
     const GxmStencilStateValues &state_vals = is_back_stencil ? state.back_stencil_state_values : state.front_stencil_state_values;
@@ -360,13 +360,14 @@ void sync_texture(GLState &state, GLContext &context, MemState &mem, std::size_t
     const bool covers_part_of_target = texture_width <= target.width && texture_height <= target.height
         && (texture_width < target.width || texture_height < target.height);
 
-    if (target.data.address() == data_addr && !covers_part_of_target) {
+    const SceGxmColorBaseFormat target_base_format = gxm::get_base_format(target.colorFormat);
+    const bool target_stored_rawly = state.features.preserve_f16_nan_as_u16 && color::is_write_surface_stored_rawly(target_base_format);
+
+    if (target.data.address() == data_addr && !covers_part_of_target && !target_stored_rawly) {
         texture_as_surface = context.current_color_attachment;
         swizzle_surface = color::translate_swizzle(context.record.color_surface.colorFormat);
 
-        const SceGxmColorBaseFormat surface_format = gxm::get_base_format(context.record.color_surface.colorFormat);
-        const bool stored_rawly = state.features.preserve_f16_nan_as_u16 && color::is_write_surface_stored_rawly(surface_format);
-        filterable_surface = !stored_rawly && !color::is_write_surface_non_linearity_filtering(surface_format);
+        filterable_surface = !color::is_write_surface_non_linearity_filtering(target_base_format);
         if (index < SCE_GXM_MAX_TEXTURE_UNITS) {
             const uint32_t bit = 1U << index;
             if (filterable_surface && !point_sampled && (state.res_multiplier > 1.0f))
@@ -447,15 +448,17 @@ void sync_texture(GLState &state, GLContext &context, MemState &mem, std::size_t
             context.current_frag_render_info.surface_mask &= ~bit;
     }
 
-    // point-sampled reads of a mipmapped surface stay on the base level, as before mipmaps were added
+    // point-sampled reads of a color surface must use nearest filtering and stay on the base level
     GLuint sampler = 0;
-    if (filterable_surface && point_sampled && (state.res_multiplier > 1.0f)) {
+    if (filterable_surface && point_sampled) {
         if (!context.point_surface_samplers[0]) {
             context.point_surface_samplers.init(glGenSamplers, glDeleteSamplers);
             for (int decode = 0; decode < 2; decode++) {
                 const GLuint point_sampler = context.point_surface_samplers[decode];
-                glSamplerParameteri(point_sampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glSamplerParameteri(point_sampler, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glSamplerParameteri(point_sampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glSamplerParameteri(point_sampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glSamplerParameteri(point_sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glSamplerParameteri(point_sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
                 if (state.surface_cache.support_srgb_decode)
                     glSamplerParameteri(point_sampler, GL_TEXTURE_SRGB_DECODE_EXT, decode ? GL_DECODE_EXT : GL_SKIP_DECODE_EXT);
             }

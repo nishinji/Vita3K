@@ -260,6 +260,8 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
         gl_state.features.spirv_shader = false;
     }
 
+    gl_state.features.preserve_f16_nan_as_u16 = !gl_state.features.direct_fragcolor;
+
     return gl_state.init();
 }
 
@@ -416,7 +418,8 @@ void set_context(GLState &state, GLContext &context, const MemState &mem, const 
             glDisable(GL_FRAMEBUFFER_SRGB);
     }
 
-    if (context.record.region_clip_mode != SCE_GXM_REGION_CLIP_NONE) {
+    const GLboolean scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
+    if (scissor_enabled) {
         glDisable(GL_SCISSOR_TEST);
     }
 
@@ -434,7 +437,7 @@ void set_context(GLState &state, GLContext &context, const MemState &mem, const 
     sync_stencil_func(context.record, true);
     sync_stencil_func(context.record, false);
 
-    if (context.record.region_clip_mode != SCE_GXM_REGION_CLIP_NONE) {
+    if (scissor_enabled) {
         glEnable(GL_SCISSOR_TEST);
     }
 }

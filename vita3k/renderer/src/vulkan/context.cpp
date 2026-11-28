@@ -161,9 +161,7 @@ void set_context(VKContext &context, MemState &mem, VKRenderTarget *rt, const Fe
     }
 
     SceGxmDepthStencilSurface *ds_surface_fin = &context.record.depth_stencil_surface;
-    // if the depth-stencil buffer is not backed by memory or we don't read nor write it to memory, use the transient attachment instead
-    if ((!ds_surface_fin->depth_data && !ds_surface_fin->stencil_data)
-        || (!ds_surface_fin->force_load && !ds_surface_fin->force_store)) {
+    if (!ds_surface_fin->depth_data && !ds_surface_fin->stencil_data) {
         ds_surface_fin = nullptr;
     }
 
@@ -615,6 +613,10 @@ void VKContext::stop_recording(const SceGxmNotification &notif1, const SceGxmNot
     if (!is_recording) {
         LOG_ERROR("Stopping recording while not recording");
         return;
+    }
+
+    if (is_first_scene_draw && initial_depth_stencil_clear && !in_renderpass) {
+        start_render_pass(false);
     }
 
     if (in_renderpass)
