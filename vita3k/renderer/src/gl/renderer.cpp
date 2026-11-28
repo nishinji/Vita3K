@@ -412,10 +412,11 @@ void set_context(GLState &state, GLContext &context, const MemState &mem, const 
     glBindFramebuffer(GL_FRAMEBUFFER, context.current_framebuffer);
 
     if (state.surface_cache.support_srgb_decode) {
-        if (color_surface_fin && color_surface_fin->gamma)
+        if (color_surface_fin && color_surface_fin->gamma) {
             glEnable(GL_FRAMEBUFFER_SRGB);
-        else
+        } else {
             glDisable(GL_FRAMEBUFFER_SRGB);
+        }
     }
 
     const GLboolean scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);

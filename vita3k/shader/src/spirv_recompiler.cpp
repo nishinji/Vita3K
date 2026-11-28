@@ -1354,7 +1354,12 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
     for (const auto &input : program_input.inputs) {
         std::visit(overloaded{
                        [&](const LiteralInputSource &s) {
-                           literal_pairs.emplace_back(input.offset, b.makeFloatConstant(s.data));
+                           const uint32_t bits = std::bit_cast<uint32_t>(s.data);
+                           const bool needs_bitcast = ((bits & 0x7F800000u) == 0 && (bits & 0x007FFFFFu) != 0) || ((bits & 0x7F800000u) == 0x7F800000u);
+                           const spv::Id lit = needs_bitcast
+                               ? b.createUnaryOp(spv::OpBitcast, f32, b.makeUintConstant(bits))
+                               : b.makeFloatConstant(s.data);
+                           literal_pairs.emplace_back(input.offset, lit);
                            // Pair sort automatically sort offset for us
                            std::ranges::sort(literal_pairs);
                        },
@@ -1446,8 +1451,11 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
             // Create new literal composite
             spv::Id composite_var;
             if (constituents.size() > 1) {
-                composite_var = b.makeCompositeConstant(b.makeVectorType(f32_type, static_cast<int>(constituents.size())),
-                    constituents);
+                const bool all_const = std::ranges::all_of(constituents, [&](spv::Id id) { return b.isConstant(id); });
+                const spv::Id vec_type = b.makeVectorType(f32_type, static_cast<int>(constituents.size()));
+                composite_var = all_const
+                    ? b.makeCompositeConstant(vec_type, constituents)
+                    : b.createCompositeConstruct(vec_type, constituents);
             } else {
                 composite_var = constituents[0];
             }

@@ -339,6 +339,9 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
 
     restore_state();
 
+    if (context.record.color_surface.gamma)
+        renderer.surface_cache.flush_srgb_attachment(context.current_color_attachment);
+
     context.last_draw_vertex_program_hash = context.record.vertex_program.get(mem)->renderer_data->hash;
     context.last_draw_fragment_program_hash = context.record.fragment_program.get(mem)->renderer_data->hash;
 

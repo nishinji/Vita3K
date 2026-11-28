@@ -25,6 +25,7 @@
 #include <cmath>
 
 namespace renderer::gl {
+
 static constexpr std::uint64_t CASTED_UNUSED_TEXTURE_PURGE_SECS = 40;
 
 void generate_surface_mipmaps(GLuint texture, float res_multiplier) {
@@ -58,6 +59,9 @@ void GLSurfaceCache::cleanup() {
 
     typeless_copy_buffer.cleanup();
     typeless_copy_buffer_size = 0;
+    srgb_flush_pbo.cleanup();
+    srgb_flush_pbo_size = 0;
+    pending_srgb_flush.clear();
 
     last_use_color_surface_index.clear();
     last_use_depth_stencil_surface_index.clear();
@@ -279,6 +283,7 @@ GLuint GLSurfaceCache::retrieve_color_surface_texture_handle(const State &state,
             uint16_t prev_height = info.height;
             // only the sRGB encoding changed, the stored bytes stay valid
             const bool keep_content = !surface_extent_changed && (base_format == info.format) && (purpose == SurfaceTextureRetrievePurpose::WRITING);
+            const bool switched_to_srgb = keep_content && write_srgb && !info.srgb;
             info.width = width;
             info.height = height;
             info.original_width = original_width;
@@ -360,6 +365,9 @@ GLuint GLSurfaceCache::retrieve_color_surface_texture_handle(const State &state,
             if (info.gl_ping_pong_texture[0]) {
                 remake_and_apply_filters(info.gl_ping_pong_texture[0]);
             }
+
+            if (switched_to_srgb)
+                pending_srgb_flush.insert(info.gl_texture[0]);
 
             release_srgb_copies(info);
             info.casted_textures.clear();
@@ -830,10 +838,52 @@ void GLSurfaceCache::set_color_surface_srgb(Ptr<void> address, bool srgb) {
     glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT);
     const GLenum internal_format = srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8;
     respecify_keeping_content(info.gl_texture[0], internal_format, info.width, info.height);
+    GLint bound_fbo = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &bound_fbo);
+    if (bound_fbo != 0) {
+        GLint attached_tex = 0;
+        glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &attached_tex);
+        if (static_cast<GLuint>(attached_tex) == info.gl_texture[0])
+            glFramebufferTexture(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, info.gl_texture[0], 0);
+    }
     if (info.gl_ping_pong_texture[0])
         respecify_keeping_content(info.gl_ping_pong_texture[0], internal_format, info.width, info.height);
     info.is_mipmap_dirty = true;
     info.is_ping_pong_mipmapped = false;
+}
+
+void GLSurfaceCache::flush_srgb_attachment(GLuint texture) {
+    if (pending_srgb_flush.empty() || !pending_srgb_flush.erase(texture))
+        return;
+
+#ifndef __ANDROID__
+    GLint prev_tex = 0, prev_pbo = 0, prev_pack_align = 4;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &prev_pbo);
+    glGetIntegerv(GL_PACK_ALIGNMENT, &prev_pack_align);
+
+    glBindTexture(GL_TEXTURE_2D, texture);
+    GLint w = 0, h = 0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+    if (w > 0 && h > 0) {
+        const std::size_t need = static_cast<std::size_t>(w) * h * 4;
+        if (!srgb_flush_pbo[0] && !srgb_flush_pbo.init(glGenBuffers, glDeleteBuffers)) {
+            glBindTexture(GL_TEXTURE_2D, prev_tex);
+            return;
+        }
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, srgb_flush_pbo[0]);
+        if (srgb_flush_pbo_size < need) {
+            glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(need), nullptr, GL_STREAM_COPY);
+            srgb_flush_pbo_size = need;
+        }
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glPixelStorei(GL_PACK_ALIGNMENT, prev_pack_align);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, prev_pbo);
+    }
+    glBindTexture(GL_TEXTURE_2D, prev_tex);
+#endif
 }
 
 void GLSurfaceCache::set_gamma_sampling(std::size_t unit, GLuint surface) {

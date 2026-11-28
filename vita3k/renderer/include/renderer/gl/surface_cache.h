@@ -25,6 +25,7 @@
 #include <array>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <glad/glad.h>
@@ -121,6 +122,10 @@ private:
     GLObjectArray<1> typeless_copy_buffer;
     std::size_t typeless_copy_buffer_size = 0;
 
+    GLObjectArray<1> srgb_flush_pbo;
+    std::size_t srgb_flush_pbo_size = 0;
+    std::unordered_set<GLuint> pending_srgb_flush;
+
     // read and draw framebuffers used to scale multisampled depth surfaces
     GLObjectArray<2> depth_scale_framebuffers;
 
@@ -164,6 +169,7 @@ public:
     // created is set when the copy was (re)made and still has the default sampling parameters
     GLuint retrieve_srgb_copy(GLuint texture, bool *created = nullptr);
     void set_color_surface_srgb(Ptr<void> address, bool srgb);
+    void flush_srgb_attachment(GLuint texture);
     // the texture unit samples this surface with gamma, or something else when surface is 0
     void set_gamma_sampling(std::size_t unit, GLuint surface);
     // keep the gamma sampling units decoding while their surface is stored as RGBA8
