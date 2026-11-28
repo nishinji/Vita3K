@@ -273,8 +273,10 @@ struct GxmContextState {
     Ptr<void> memory_callback_userdata;
 
     // Visibility buffer
+    Ptr<uint32_t> visibility_buffer;
+    uint32_t visibility_stride = 0;
     bool visibility_enable = false;
-    uint32_t visibility_index;
+    uint32_t visibility_index = 0;
     bool visibility_is_increment = false;
 
     bool active = false;
