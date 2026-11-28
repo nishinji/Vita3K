@@ -1291,4 +1291,69 @@ std::vector<uint32_t> GLSurfaceCache::dump_frame(Ptr<const void> address, uint32
     return frame;
 }
 
+void GLSurfaceCache::transfer_fill(const State &state, const SceGxmTransferImage &dest, std::uint32_t fill_color) {
+    if (dest.width == 0 || dest.height == 0)
+        return;
+
+    auto ite = color_surface_textures.lower_bound(dest.address.address());
+    if (ite == color_surface_textures.end())
+        return;
+
+    GLColorSurfaceCacheInfo &info = *ite->second;
+    const std::uint32_t fill_bpp = (gxm::get_bits_per_pixel(dest.format) + 7) >> 3;
+    const std::uint32_t surface_bpp = color::bytes_per_pixel(info.format);
+    if (fill_bpp == 0 || surface_bpp == 0)
+        return;
+
+    const std::int64_t byte_offset = static_cast<std::int64_t>(dest.address.address() - ite->first)
+        + static_cast<std::int64_t>(dest.y) * dest.stride
+        + static_cast<std::int64_t>(dest.x) * fill_bpp;
+    if (byte_offset < 0 || static_cast<std::size_t>(byte_offset) >= info.total_bytes)
+        return;
+
+    const std::int64_t surface_row_bytes = static_cast<std::int64_t>(info.pixel_stride) * surface_bpp;
+    if (surface_row_bytes <= 0 || dest.stride != surface_row_bytes)
+        return;
+
+    const std::int32_t start_y = static_cast<std::int32_t>(byte_offset / surface_row_bytes);
+    const std::int32_t start_x = static_cast<std::int32_t>((byte_offset % surface_row_bytes) / surface_bpp);
+    const std::int32_t width_px = static_cast<std::int32_t>((static_cast<std::uint64_t>(dest.width) * fill_bpp + surface_bpp - 1) / surface_bpp);
+    const std::int32_t height_px = static_cast<std::int32_t>(dest.height);
+
+    const GLint x = std::clamp<GLint>(static_cast<GLint>(start_x * state.res_multiplier), 0, info.width);
+    const GLint y = std::clamp<GLint>(static_cast<GLint>(start_y * state.res_multiplier), 0, info.height);
+    const GLsizei w = std::clamp<GLsizei>(static_cast<GLsizei>(width_px * state.res_multiplier), 0, info.width - x);
+    const GLsizei h = std::clamp<GLsizei>(static_cast<GLsizei>(height_px * state.res_multiplier), 0, info.height - y);
+    if (w <= 0 || h <= 0)
+        return;
+
+    const bool store_rawly = state.features.preserve_f16_nan_as_u16 && color::is_write_surface_stored_rawly(info.format);
+    const GLenum upload_format = store_rawly ? color::get_raw_store_upload_format_type(info.format) : color::translate_format(info.format);
+    const GLenum data_type = store_rawly ? color::get_raw_store_upload_data_type(info.format) : color::translate_type(info.format);
+
+    if (fill_color == 0) {
+#ifdef __ANDROID__
+        const std::vector<std::uint8_t> zeros(static_cast<std::size_t>(w) * h * 16);
+        GLint last_texture = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &last_texture);
+        glBindTexture(GL_TEXTURE_2D, info.gl_texture[0]);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, upload_format, data_type, zeros.data());
+        glBindTexture(GL_TEXTURE_2D, last_texture);
+#else
+        glClearTexSubImage(info.gl_texture[0], 0, x, y, 0, w, h, 1, upload_format, data_type, nullptr);
+#endif
+    } else {
+#ifdef __ANDROID__
+        return;
+#else
+        if (fill_bpp != surface_bpp || fill_bpp > 4)
+            return;
+        glClearTexSubImage(info.gl_texture[0], 0, x, y, 0, w, h, 1, upload_format, data_type, &fill_color);
+#endif
+    }
+
+    info.is_ping_pong_dirty = true;
+    info.is_mipmap_dirty = true;
+}
+
 } // namespace renderer::gl
