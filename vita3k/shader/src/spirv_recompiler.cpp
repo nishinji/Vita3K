@@ -141,6 +141,25 @@ static spv::Id get_is_srgb(spv::Builder &b, const SpirvShaderParameters &paramet
     return b.createBinOp(spv::OpFOrdGreaterThan, b.makeBoolType(), b.createLoad(is_srgb, spv::NoPrecision), b.makeFloatConstant(0.5f));
 }
 
+// the exact sRGB curve, which the surfaces are written and sampled with elsewhere
+static spv::Id srgb_to_linear(spv::Builder &b, const spv::Id std_builtins, const spv::Id rgb) {
+    const spv::Id v3 = b.makeVectorType(b.makeFloatType(32), 3);
+    const spv::Id linear_part = b.createBinOp(spv::OpFDiv, v3, rgb, utils::make_uniform_vector_from_type(b, v3, 12.92f));
+    const spv::Id shifted = b.createBinOp(spv::OpFDiv, v3, b.createBinOp(spv::OpFAdd, v3, rgb, utils::make_uniform_vector_from_type(b, v3, 0.055f)), utils::make_uniform_vector_from_type(b, v3, 1.055f));
+    const spv::Id curve_part = b.createBuiltinCall(v3, std_builtins, GLSLstd450Pow, { shifted, utils::make_uniform_vector_from_type(b, v3, 2.4f) });
+    const spv::Id is_linear = b.createBinOp(spv::OpFOrdLessThanEqual, b.makeVectorType(b.makeBoolType(), 3), rgb, utils::make_uniform_vector_from_type(b, v3, 0.04045f));
+    return b.createTriOp(spv::OpSelect, v3, is_linear, linear_part, curve_part);
+}
+
+static spv::Id linear_to_srgb(spv::Builder &b, const spv::Id std_builtins, const spv::Id rgb) {
+    const spv::Id v3 = b.makeVectorType(b.makeFloatType(32), 3);
+    const spv::Id linear_part = b.createBinOp(spv::OpFMul, v3, rgb, utils::make_uniform_vector_from_type(b, v3, 12.92f));
+    const spv::Id powed = b.createBuiltinCall(v3, std_builtins, GLSLstd450Pow, { rgb, utils::make_uniform_vector_from_type(b, v3, 1.0f / 2.4f) });
+    const spv::Id curve_part = b.createBinOp(spv::OpFSub, v3, b.createBinOp(spv::OpFMul, v3, powed, utils::make_uniform_vector_from_type(b, v3, 1.055f)), utils::make_uniform_vector_from_type(b, v3, 0.055f));
+    const spv::Id is_linear = b.createBinOp(spv::OpFOrdLessThanEqual, b.makeVectorType(b.makeBoolType(), 3), rgb, utils::make_uniform_vector_from_type(b, v3, 0.0031308f));
+    return b.createTriOp(spv::OpSelect, v3, is_linear, linear_part, curve_part);
+}
+
 static spv::Id create_array_if_needed(spv::Builder &b, const spv::Id param_id, const Input &input, const uint32_t explicit_array_size = 0) {
     // disabled
     return param_id;
@@ -804,8 +823,7 @@ static void create_fragment_inputs(spv::Builder &b, SpirvShaderParameters &param
 
                 const spv::Id v3 = b.makeVectorType(f32, 3);
                 spv::Id rgb = b.createOp(spv::OpVectorShuffle, v3, { { true, source }, { true, source }, { false, 0 }, { false, 1 }, { false, 2 } });
-                const spv::Id gamma = utils::make_uniform_vector_from_type(b, v3, 2.2f);
-                rgb = b.createBuiltinCall(v3, utils.std_builtins, GLSLstd450Pow, { rgb, gamma });
+                rgb = srgb_to_linear(b, utils.std_builtins, rgb);
                 b.setPrecision(rgb, precision);
                 source = b.createOp(spv::OpVectorShuffle, v4, { { true, rgb }, { true, source }, { false, 0 }, { false, 1 }, { false, 2 }, { false, 6 } });
 
@@ -1719,14 +1737,11 @@ static spv::Function *make_frag_finalize_function(spv::Builder &b, const SpirvSh
             // if (is_srgb)
             spv::Builder::If cond_builder(get_is_srgb(b, parameters, translate_state), spv::SelectionControlMaskNone, b);
 
-            // perform inverse gamma correction:
-            // color.xyz = pow(color.xyz, vec3(1/2.2));
             const spv::Id f32 = b.makeFloatType(32);
             const spv::Id v4 = b.makeVectorType(f32, 4);
             const spv::Id v3 = b.makeVectorType(f32, 3);
             spv::Id rgb = b.createOp(spv::OpVectorShuffle, v3, { { true, color }, { true, color }, { false, 0 }, { false, 1 }, { false, 2 } });
-            const spv::Id gamma = utils::make_uniform_vector_from_type(b, v3, 1 / 2.2f);
-            rgb = b.createBuiltinCall(v3, utils.std_builtins, GLSLstd450Pow, { rgb, gamma });
+            rgb = linear_to_srgb(b, utils.std_builtins, rgb);
             color = b.createOp(spv::OpVectorShuffle, v4, { { true, rgb }, { true, color }, { false, 0 }, { false, 1 }, { false, 2 }, { false, 6 } });
 
             b.createNoResultOp(spv::OpImageWrite, { b.createLoad(translate_state.color_attachment_id, spv::NoPrecision), translated_id, color });
