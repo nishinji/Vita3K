@@ -846,14 +846,6 @@ void GLSurfaceCache::set_color_surface_srgb(Ptr<void> address, bool srgb) {
     glMemoryBarrier(GL_FRAMEBUFFER_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT);
     const GLenum internal_format = srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8;
     respecify_keeping_content(info.gl_texture[0], internal_format, info.width, info.height);
-    GLint bound_fbo = 0;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &bound_fbo);
-    if (bound_fbo != 0) {
-        GLint attached_tex = 0;
-        glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &attached_tex);
-        if (static_cast<GLuint>(attached_tex) == info.gl_texture[0])
-            glFramebufferTexture(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, info.gl_texture[0], 0);
-    }
     if (info.gl_ping_pong_texture[0])
         respecify_keeping_content(info.gl_ping_pong_texture[0], internal_format, info.width, info.height);
     info.is_mipmap_dirty = true;
