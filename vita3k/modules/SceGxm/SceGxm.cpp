@@ -2444,26 +2444,34 @@ static void gxmSetUniformBuffers(renderer::State &state, GxmState &gxm, SceGxmCo
             continue;
         }
 
+        const Address address = buffers[i].address();
         uint32_t bytes_to_copy = sizes.at(i) * 4;
-        if (sizes.at(i) == SCE_GXM_MAX_UB_IN_FLOAT_UNIT) {
-            // The region containing the address is the last one starting at or before it
-            auto ite = gxm.memory_mapped_regions.upper_bound(buffers[i].address());
-            if (ite != gxm.memory_mapped_regions.begin()) {
-                --ite;
-                if ((ite->first + ite->second.size) > buffers[i].address()) {
-                    // Bound the size
-                    bytes_to_copy = std::min<uint32_t>(ite->first + ite->second.size - buffers[i].address(), bytes_to_copy);
-                }
-            }
 
+        // The region containing the address is the last one starting at or before it
+        auto ite = gxm.memory_mapped_regions.upper_bound(address);
+        if (ite != gxm.memory_mapped_regions.begin()) {
+            --ite;
+            if ((ite->first + ite->second.size) > address) {
+                // Bound the size
+                bytes_to_copy = std::min<uint32_t>(ite->first + ite->second.size - address, bytes_to_copy);
+            }
+        }
+
+        // a buffer read through dynamic indices is declared bigger than what follows it in memory
+        while (bytes_to_copy && !is_valid_addr_len(mem, address, bytes_to_copy)) {
+            const Address last_page = (address + bytes_to_copy - 1) & ~Address(KiB(4) - 1);
+            bytes_to_copy = last_page > address ? last_page - address : 0;
+        }
+
+        if (sizes.at(i) == SCE_GXM_MAX_UB_IN_FLOAT_UNIT) {
             // Check other UB friends and bound the size
             for (size_t j = 0; j < buffers.size(); j++) {
                 if (i == j) {
                     continue;
                 }
 
-                if (buffers[j].address() > buffers[i].address()) {
-                    bytes_to_copy = std::min<std::uint32_t>(buffers[j].address() - buffers[i].address(), bytes_to_copy);
+                if (buffers[j].address() > address) {
+                    bytes_to_copy = std::min<std::uint32_t>(buffers[j].address() - address, bytes_to_copy);
                 }
             }
         }
