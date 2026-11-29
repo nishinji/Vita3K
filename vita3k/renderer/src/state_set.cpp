@@ -518,6 +518,8 @@ COMMAND_SET_STATE(visibility_buffer) {
 
     if (renderer.current_backend == Backend::Vulkan) {
         vulkan::sync_visibility_buffer(*reinterpret_cast<vulkan::VKContext *>(render_context), buffer, stride);
+    } else {
+        gl::sync_visibility_buffer(*reinterpret_cast<gl::GLContext *>(render_context), buffer, stride);
     }
 }
 
@@ -529,6 +531,8 @@ COMMAND_SET_STATE(visibility_index) {
 
     if (renderer.current_backend == Backend::Vulkan) {
         vulkan::sync_visibility_index(*reinterpret_cast<vulkan::VKContext *>(render_context), enable, index, is_increment);
+    } else {
+        gl::sync_visibility_index(*reinterpret_cast<gl::GLContext *>(render_context), enable, index, is_increment);
     }
 }
 

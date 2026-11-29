@@ -88,6 +88,18 @@ struct GLContext : public renderer::Context {
     GLuint current_framebuffer{ 0 };
     GLuint current_color_attachment{ 0 };
     GLuint current_ds_attachment{ 0 };
+
+    struct VisibilityQuery {
+        Ptr<uint32_t> slot;
+        bool increment;
+        GLuint query;
+    };
+    Ptr<uint32_t> visibility_buffer;
+    uint32_t visibility_size = 0;
+    int32_t visibility_index = -1;
+    bool visibility_increment = false;
+    std::vector<VisibilityQuery> visibility_queries;
+    std::vector<GLuint> free_visibility_queries;
     GLuint current_framebuffer_height{ 0 };
 
     std::pair<std::uint8_t *, std::size_t> vertex_uniform_buffer_storage_ptr{ nullptr, 0 };

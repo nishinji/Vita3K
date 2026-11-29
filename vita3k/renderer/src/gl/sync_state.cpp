@@ -753,4 +753,41 @@ void sync_vertex_streams_and_attributes(GLContext &context, GxmRecordState &stat
     }
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
+
+void sync_visibility_buffer(GLContext &context, Ptr<uint32_t> buffer, uint32_t stride) {
+    context.visibility_buffer = buffer;
+    context.visibility_size = static_cast<uint32_t>(stride / sizeof(uint32_t));
+}
+
+void sync_visibility_index(GLContext &context, bool enable, uint32_t index, bool is_increment) {
+    if (enable && context.visibility_buffer && index >= context.visibility_size) {
+        LOG_WARN_ONCE("Using visibility index {} which is too big for the buffer", index);
+        index = 0;
+    }
+    context.visibility_index = enable ? static_cast<int32_t>(index) : -1;
+    context.visibility_increment = is_increment;
+}
+
+// same results as the Vulkan reduction: samples are summed with INCREMENT, SET only writes 1 when visible
+void resolve_visibility_queries(GLContext &context, MemState &mem) {
+    if (context.visibility_queries.empty())
+        return;
+
+    std::map<Address, uint32_t> results;
+    for (const auto &query : context.visibility_queries) {
+        GLuint samples = 0;
+        glGetQueryObjectuiv(query.query, GL_QUERY_RESULT, &samples);
+        uint32_t &result = results[query.slot.address()];
+        if (query.increment)
+            result += samples;
+        else if (samples != 0)
+            result = 1;
+        context.free_visibility_queries.push_back(query.query);
+    }
+    context.visibility_queries.clear();
+
+    for (const auto &[address, result] : results)
+        *Ptr<uint32_t>(address).get(mem) = result;
+}
+
 } // namespace renderer::gl
