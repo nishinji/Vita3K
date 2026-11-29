@@ -365,6 +365,10 @@ void sync_texture(GLState &state, GLContext &context, MemState &mem, std::size_t
 
     if (target.data.address() == data_addr && !covers_part_of_target && !target_stored_rawly) {
         texture_as_surface = context.current_color_attachment;
+        if (texture.gamma_mode) {
+            if (const GLuint view = state.surface_cache.srgb_view_of(static_cast<GLuint>(texture_as_surface)))
+                texture_as_surface = view;
+        }
         swizzle_surface = color::translate_swizzle(context.record.color_surface.colorFormat);
 
         filterable_surface = !color::is_write_surface_non_linearity_filtering(target_base_format);
