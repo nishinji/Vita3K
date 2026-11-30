@@ -340,7 +340,10 @@ bool create(GLState &state, std::unique_ptr<RenderTarget> &rt, const SceGxmRende
         glBindTexture(GL_TEXTURE_2D, render_target->masktexture[0]);
         // we need to make the masktexture format immutable, otherwise image load operations
         // won't work on mesa drivers
-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, render_target->width, render_target->height);
+        const uint16_t mask_scale = (params.multisampleMode == SCE_GXM_MULTISAMPLE_4X) ? 2 : 1;
+        render_target->mask_width = render_target->width * mask_scale;
+        render_target->mask_height = render_target->height * mask_scale;
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, render_target->mask_width, render_target->mask_height);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glBindFramebuffer(GL_FRAMEBUFFER, render_target->maskbuffer[0]);

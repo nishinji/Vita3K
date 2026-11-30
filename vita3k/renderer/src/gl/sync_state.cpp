@@ -117,8 +117,8 @@ void sync_mask(const GLState &state, GLContext &context, const MemState &mem) {
     GLubyte initial_byte = context.record.depth_stencil_surface.mask ? 0xFF : 0;
 
 #ifdef __ANDROID__
-    auto width = context.render_target->width;
-    auto height = context.render_target->height;
+    auto width = context.render_target->mask_width;
+    auto height = context.render_target->mask_height;
     std::vector<GLubyte> emptyData(width * height * 4, initial_byte);
     GLint texId;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &texId);
