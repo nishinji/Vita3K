@@ -403,6 +403,9 @@ void set_context(GLState &state, GLContext &context, const MemState &mem, const 
     SceGxmColorSurface *color_surface_fin = &context.record.color_surface;
     if (color_surface_fin->data.address() == 0) {
         color_surface_fin = nullptr;
+        // As with Vulkan, draw a multisampled scene without color surface at the render target size:
+        // its depth is stretched to one texel per sample when sampled
+        context.record.color_surface.downscale = context.render_target && context.render_target->multisample_mode;
     }
 
     SceGxmDepthStencilSurface *ds_surface_fin = &context.record.depth_stencil_surface;
