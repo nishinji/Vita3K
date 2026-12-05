@@ -34,6 +34,8 @@
 
 #include <gxm/functions.h>
 #include <gxm/types.h>
+#include <mem/functions.h>
+#include <util/align.h>
 #include <util/log.h>
 
 #ifdef _WIN32
@@ -745,6 +747,40 @@ void queue_surface_data(GLState &renderer, GLContext &context, MemState &mem, Sc
 
     renderer.pending_readbacks.push_back({ buffer.pbo, buffer.capacity, size, glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0), surface, width, height, multiplier, use_temp,
         surface.data.address(), static_cast<Address>(surface.data.address() + guest_size), vertex_notification, fragment_notification });
+}
+
+// without surface sync, only the surfaces the CPU was caught reading are read back
+bool is_surface_read_by_cpu(GLState &renderer, MemState &mem, const SceGxmColorSurface &surface) {
+    const Address begin = surface.data.address();
+    if (!begin || surface.surfaceType != SCE_GXM_COLOR_SURFACE_LINEAR || !GXM_COLOR_FORMAT_TO_GL_FORMAT.contains(surface.colorFormat))
+        return false;
+
+    const std::shared_ptr<CpuReadWatch> watch = renderer.cpu_read_watch;
+    {
+        const std::lock_guard<std::mutex> lock(watch->mutex);
+        if (watch->read.contains(begin))
+            return true;
+        if (!watch->watched.insert(begin).second)
+            return false;
+    }
+
+    const Address end = begin + static_cast<Address>(gxm::get_stride_in_bytes(surface.colorFormat, surface.strideInPixels) * surface.height);
+    Address protect_begin = align(begin, KiB(4));
+    Address protect_end = align_down(end, KiB(4));
+    if (protect_begin >= protect_end) {
+        protect_begin = align_down(begin, KiB(4));
+        protect_end = align(end, KiB(4));
+    }
+
+    // the callback runs with the protect mutex held, so the watch mutex must not be held here
+    add_protect(mem, protect_begin, protect_end - protect_begin, MemPerm::None, [watch, begin, end](Address addr, bool write) {
+        const std::lock_guard<std::mutex> lock(watch->mutex);
+        watch->watched.erase(begin);
+        if (!write && addr >= begin && addr < end)
+            watch->read.insert(begin);
+        return true;
+    });
+    return false;
 }
 
 // enough for a few full-screen surfaces at a high resolution multiplier

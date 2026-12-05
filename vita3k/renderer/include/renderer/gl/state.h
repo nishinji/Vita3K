@@ -27,6 +27,9 @@
 
 #include <chrono>
 #include <deque>
+#include <memory>
+#include <mutex>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -61,6 +64,12 @@ struct DownscaleTarget {
     GLuint framebuffer;
 };
 
+struct CpuReadWatch {
+    std::mutex mutex;
+    std::set<Address> watched;
+    std::set<Address> read;
+};
+
 struct GLState : public renderer::State {
     ShaderCache fragment_shader_cache;
     ShaderCache vertex_shader_cache;
@@ -81,6 +90,7 @@ struct GLState : public renderer::State {
     std::vector<ReadbackBuffer> free_readback_buffers;
     std::vector<uint8_t> readback_scratch;
     std::vector<DownscaleTarget> downscale_targets;
+    std::shared_ptr<CpuReadWatch> cpu_read_watch = std::make_shared<CpuReadWatch>();
 
     bool init() override;
     void cleanup() override;

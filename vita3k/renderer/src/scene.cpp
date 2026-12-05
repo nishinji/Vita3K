@@ -164,7 +164,20 @@ COMMAND(handle_sync_surface_data) {
     if (renderer.current_backend == Backend::OpenGL)
         gl::resolve_visibility_queries(*reinterpret_cast<gl::GLContext *>(render_context), mem);
 
-    if (renderer.disable_surface_sync)
+    SceGxmColorSurface *surface = &render_context->record.color_surface;
+    if (helper.cmd->status)
+        surface = helper.pop<SceGxmColorSurface *>();
+
+    // additional check to make sure we never try to perform surface sync on OpenGL with a non-integer resolution multiplier
+    const bool non_integer_multiplier = renderer.current_backend == Backend::OpenGL && static_cast<int>(renderer.res_multiplier * 4.0f) % 4 != 0;
+    if (non_integer_multiplier)
+        renderer.disable_surface_sync = true;
+
+    bool sync_surface = !renderer.disable_surface_sync;
+    if (!sync_surface && surface && renderer.current_backend == Backend::OpenGL && !non_integer_multiplier)
+        sync_surface = gl::is_surface_read_by_cpu(static_cast<gl::GLState &>(renderer), mem, *surface);
+
+    if (!sync_surface)
         // do it as soon as possible
         signal_notifications();
 
@@ -177,21 +190,13 @@ COMMAND(handle_sync_surface_data) {
         static_cast<gl::GLState &>(renderer).surface_cache.end_scene();
     }
 
-    SceGxmColorSurface *surface = &render_context->record.color_surface;
-    if (helper.cmd->status) {
-        surface = helper.pop<SceGxmColorSurface *>();
-        if (!surface) {
-            signal_notifications();
-            complete_command(renderer, helper, 1);
-            return;
-        }
+    if (!surface) {
+        signal_notifications();
+        complete_command(renderer, helper, 1);
+        return;
     }
 
-    // additional check to make sure we never try to perform surface sync on OpenGL with a non-integer resolution multiplier
-    if (renderer.current_backend == Backend::OpenGL && static_cast<int>(renderer.res_multiplier * 4.0f) % 4 != 0)
-        renderer.disable_surface_sync = true;
-
-    if (renderer.disable_surface_sync || renderer.current_backend == Backend::Vulkan) {
+    if (!sync_surface || renderer.current_backend == Backend::Vulkan) {
         if (helper.cmd->status) {
             complete_command(renderer, helper, 0);
         }
