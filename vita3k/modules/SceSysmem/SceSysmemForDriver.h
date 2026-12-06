@@ -77,6 +77,8 @@ constexpr SceUInt32 SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_ALLOW_PARTIAL_OP = 0x04000000
 constexpr SceSize MEMBLOCK_MIN_ALIGNMENT = KiB(4);
 constexpr SceSize MEMBLOCK_CDRAM_MIN_ALIGNMENT = KiB(256);
 constexpr SceSize MEMBLOCK_PHYCONT_MIN_ALIGNMENT = MiB(1);
+// A block is aligned to the largest power of two not above its size, up to this
+constexpr SceSize MEMBLOCK_MAX_SIZE_ALIGNMENT = MiB(1);
 
 // Where an app's blocks go, by user region
 constexpr Address USER_CDRAM_BASE = 0x60000000;

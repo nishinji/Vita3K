@@ -461,7 +461,7 @@ memblock_info_sizes             pass
 memblock_kernel_half            pass
 memblock_kind_sizes             fail     # thread stacks don't count in the free sizes
 memblock_many                   fail     # blocks take only their own size and all of it comes back
-memblock_native_layout          fail     # blocks aren't placed first fit and aren't aligned to their power of two size
+memblock_native_layout          fail     # blocks aren't placed first fit
 memblock_neighbors              pass
 memblock_object_limit           fail     # no object limit on semaphores, the Vita gives 0x8002450D at its limit
 memblock_open                   fail     # every flag is taken, and an open gives the original block at its address instead of a new mapping

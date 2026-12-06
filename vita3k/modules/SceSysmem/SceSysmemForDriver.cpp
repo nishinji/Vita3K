@@ -24,6 +24,7 @@
 
 #include <util/log.h>
 
+#include <bit>
 #include <cstring>
 
 EXPORT(int, ksceGUIDClose) {
@@ -135,7 +136,7 @@ EXPORT(SceUID, ksceKernelAllocMemBlock, const char *name, SceKernelMemBlockType 
         }
     }
 
-    alignment = std::max(alignment, size & -size);
+    alignment = std::max(alignment, std::min(std::bit_floor(size), MEMBLOCK_MAX_SIZE_ALIGNMENT));
 
     const auto state = emuenv.kernel.obj_store.get<SysmemState>();
     const auto guard = std::lock_guard<std::mutex>(state->mutex);
