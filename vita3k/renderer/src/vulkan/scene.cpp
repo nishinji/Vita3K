@@ -88,7 +88,8 @@ void mid_scene_flush(VKContext &context, const SceGxmNotification notification) 
     if (restart_render_pass && context.in_renderpass)
         context.stop_render_pass();
 
-    // in case there is no notification, this will happen in the render pass
+    // this barrier must stay outside of the render pass: the render passes have no
+    // self-dependency for it, as vertex input comes before the vertex shader
     vk::MemoryBarrier barrier{
         .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
         .dstAccessMask = vk::AccessFlagBits::eVertexAttributeRead,
@@ -258,17 +259,23 @@ static void draw_bind_descriptors(VKContext &context, MemState &mem) {
     descriptors[0] = context.global_set;
     descriptors[1] = context.rendertarget_set;
 
-    const uint16_t vertex_textures_count = context.record.vertex_program.get(mem)->renderer_data->texture_count;
-    const uint16_t fragment_texture_count = context.record.fragment_program.get(mem)->renderer_data->texture_count;
+    const auto &vertex_program_data = *context.record.vertex_program.get(mem)->renderer_data;
+    const auto &fragment_program_data = *context.record.fragment_program.get(mem)->renderer_data;
+    const uint16_t vertex_textures_count = vertex_program_data.texture_count;
+    const uint16_t fragment_texture_count = fragment_program_data.texture_count;
 
     vk::PipelineLayout pipeline_layout = state.pipeline_cache.pipeline_layouts[vertex_textures_count][fragment_texture_count];
 
     // try to use last descriptor if it still matches
-    bool need_vert_descr = (vertex_textures_count != context.last_vert_texture_count);
-    bool need_frag_descr = (fragment_texture_count != context.last_frag_texture_count);
+    bool need_vert_descr = (vertex_textures_count != context.last_vert_texture_count)
+        || (vertex_program_data.cube_textures != context.last_vert_cube_textures);
+    bool need_frag_descr = (fragment_texture_count != context.last_frag_texture_count)
+        || (fragment_program_data.cube_textures != context.last_frag_cube_textures);
 
     context.last_vert_texture_count = vertex_textures_count;
     context.last_frag_texture_count = fragment_texture_count;
+    context.last_vert_cube_textures = vertex_program_data.cube_textures;
+    context.last_frag_cube_textures = fragment_program_data.cube_textures;
 
     {
         if (need_vert_descr) {
@@ -285,10 +292,24 @@ static void draw_bind_descriptors(VKContext &context, MemState &mem) {
     // bind textures
     std::array<vk::WriteDescriptorSet, 16> write_descrs;
     // some default sampler in case a slot has never been set and we read a slot with higher idx
-    vk::DescriptorImageInfo default_image_info{
+    const vk::DescriptorImageInfo default_image_info{
         .sampler = context.state.default_image.sampler,
         .imageView = context.state.default_image.view,
         .imageLayout = vk::ImageLayout::eGeneral
+    };
+    const vk::DescriptorImageInfo default_cube_image_info{
+        .sampler = context.state.default_image.sampler,
+        .imageView = context.state.default_cube_image.view,
+        .imageLayout = vk::ImageLayout::eGeneral
+    };
+
+    // the view type must match the one the shader samples (2D or cube)
+    const auto texture_info = [&](const vk::DescriptorImageInfo &bound, bool bound_is_cube, bool shader_is_cube) -> const vk::DescriptorImageInfo & {
+        if (bound.sampler && bound_is_cube == shader_is_cube)
+            return bound;
+        if (bound.sampler)
+            LOG_WARN_ONCE("A texture is bound as {} while the shader samples a {} texture", bound_is_cube ? "cube" : "2D", shader_is_cube ? "cube" : "2D");
+        return shader_is_cube ? default_cube_image_info : default_image_info;
     };
 
     // vertex
@@ -300,7 +321,7 @@ static void draw_bind_descriptors(VKContext &context, MemState &mem) {
                 .dstArrayElement = 0,
                 .descriptorType = vk::DescriptorType::eCombinedImageSampler,
             };
-            write_descrs[i].setImageInfo(context.vertex_textures[i].sampler ? context.vertex_textures[i] : default_image_info);
+            write_descrs[i].setImageInfo(texture_info(context.vertex_textures[i], context.vertex_textures_cube[i], vertex_program_data.cube_textures[i]));
         }
         state.device.updateDescriptorSets(vertex_textures_count, write_descrs.data(), 0, nullptr);
     }
@@ -314,7 +335,7 @@ static void draw_bind_descriptors(VKContext &context, MemState &mem) {
                 .dstArrayElement = 0,
                 .descriptorType = vk::DescriptorType::eCombinedImageSampler,
             };
-            write_descrs[i].setImageInfo(context.fragment_textures[i].sampler ? context.fragment_textures[i] : default_image_info);
+            write_descrs[i].setImageInfo(texture_info(context.fragment_textures[i], context.fragment_textures_cube[i], fragment_program_data.cube_textures[i]));
         }
         state.device.updateDescriptorSets(fragment_texture_count, write_descrs.data(), 0, nullptr);
     }

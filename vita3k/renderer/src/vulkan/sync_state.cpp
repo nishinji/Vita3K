@@ -188,10 +188,11 @@ void sync_viewport_real(VKContext &context, const float xOffset, const float yOf
     // on gxm: x_f = xOffset + xScale * (x / w)
     // on vulkan: x_f = (x + width/2) + width/2 * (x / w)
     // the depth viewport is applied directly in the shader
+    // a zero width viewport (nothing is drawn) is not allowed in vulkan, use the smallest one instead
     context.viewport = vk::Viewport{
         .x = x * res_multiplier,
         .y = y * res_multiplier,
-        .width = w * res_multiplier,
+        .width = std::max(w * res_multiplier, std::numeric_limits<float>::min()),
         .height = h * res_multiplier,
         .minDepth = 0.0f,
         .maxDepth = 1.0f

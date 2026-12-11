@@ -205,6 +205,7 @@ bool create(std::unique_ptr<FragmentProgram> &fp, State &state, const SceGxmProg
     fp->buffer_count = shader::usse::get_uniform_buffer_sizes(program, fp->uniform_buffer_sizes);
     layout_ssbo_offset_from_uniform_buffer_sizes(fp->uniform_buffer_sizes, fp->uniform_buffer_data_offsets, fp->max_total_uniform_buffer_storage);
     fp->textures_used = gxp::get_textures_used(program);
+    fp->cube_textures = gxp::get_cube_textures(program);
     fp->texture_count = std::bit_width(fp->textures_used.to_ulong());
 
     return true;
@@ -233,6 +234,7 @@ bool create(std::unique_ptr<VertexProgram> &vp, State &state, const SceGxmProgra
     shader::usse::get_attribute_informations(program, vp->attribute_infos);
     layout_ssbo_offset_from_uniform_buffer_sizes(vp->uniform_buffer_sizes, vp->uniform_buffer_data_offsets, vp->max_total_uniform_buffer_storage);
     vp->textures_used = gxp::get_textures_used(program);
+    vp->cube_textures = gxp::get_cube_textures(program);
     vp->texture_count = std::bit_width(vp->textures_used.to_ulong());
 
     if (vp->attribute_infos.empty()) {

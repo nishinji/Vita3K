@@ -361,6 +361,17 @@ static spv::Id create_builtin_sampler(spv::Builder &b, const FeatureState &featu
         // f_mask is always rgba8
         format = spv::ImageFormat::ImageFormatRgba8;
 
+    switch (format) {
+    case spv::ImageFormatRg32f:
+    case spv::ImageFormatRgb10A2:
+    case spv::ImageFormatR11fG11fB10f:
+        // these storage formats are not part of the base set
+        b.addCapability(spv::CapabilityStorageImageExtendedFormats);
+        break;
+    default:
+        break;
+    }
+
     spv::Id image_type = b.makeImageType(sampled_type, spv::Dim2D, false, false, false, sampled, format);
     spv::Id sampler = b.createVariable(spv::NoPrecision, spv::StorageClassUniformConstant, image_type, name.c_str());
     if (name == "f_mask")

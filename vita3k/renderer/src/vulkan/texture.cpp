@@ -135,6 +135,8 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
             context.curr_frag_ublock.base_block.surface_mask &= ~bit;
     }
 
+    // surfaces are always 2D
+    bool is_cube_view = false;
     if (lookup_result.has_value()) {
         // get the sampler now
         // surfaces have a single level
@@ -142,12 +144,18 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
     } else {
         context.state.texture_cache.cache_and_bind_texture(texture, mem);
         auto &image = context.state.texture_cache.current_texture->texture;
+        is_cube_view = context.state.texture_cache.current_texture->is_cube;
         lookup_result = TextureLookupResult{
             image.view,
             image.layout,
             image.format
         };
     }
+
+    if (is_vertex)
+        context.vertex_textures_cube[index - SCE_GXM_MAX_TEXTURE_UNITS] = is_cube_view;
+    else
+        context.fragment_textures_cube[index] = is_cube_view;
 
     const vk::ImageLayout layout = vkutil::get_underlying_layout(lookup_result->layout);
     const vk::Sampler sampler = context.state.texture_cache.get_retrieved_sampler();
@@ -616,6 +624,14 @@ void VKTextureCache::configure_sampler(size_t index, const SceGxmTexture &textur
         .maxLod = VK_LOD_CLAMP_NONE,
         .unnormalizedCoordinates = VK_FALSE,
     };
+
+    if (!state.support_mirror_clamp_to_edge) {
+        // without the extension the address mode cannot be used, mirroring once is the closest left
+        if (sampler_info.addressModeU == vk::SamplerAddressMode::eMirrorClampToEdge)
+            sampler_info.addressModeU = vk::SamplerAddressMode::eMirroredRepeat;
+        if (sampler_info.addressModeV == vk::SamplerAddressMode::eMirrorClampToEdge)
+            sampler_info.addressModeV = vk::SamplerAddressMode::eMirroredRepeat;
+    }
 
     // textures that are point-sampled or have no mipmaps (lookup tables...) can contain data other than color
     sampler_info.anisotropyEnable = (anisotropic_filtering > 1) && (sampler_info.magFilter != vk::Filter::eNearest || sampler_info.minFilter != vk::Filter::eNearest)
