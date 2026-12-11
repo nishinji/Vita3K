@@ -383,7 +383,8 @@ void VKContext::start_render_pass(bool create_descriptor_set, bool maskupdate) {
         .depth = record.depth_stencil_surface.background_depth,
         .stencil = record.depth_stencil_surface.stencil
     };
-    if (!maskupdate)
+    // only the initial render pass of a scene that does not load the depth-stencil clears it
+    if (!maskupdate && current_render_pass == initial_render_pass && initial_depth_stencil_clear)
         curr_renderpass_info.setClearValues(curr_clear_values);
     render_cmd.beginRenderPass(curr_renderpass_info, vk::SubpassContents::eInline);
     if (macroblock_clear && curr_renderpass_info.renderArea.extent.width && curr_renderpass_info.renderArea.extent.height) {

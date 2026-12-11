@@ -96,14 +96,17 @@ static vk::InstanceCreateFlags configure_portability_enumeration(std::vector<con
 // set when BCn textures are used on a driver that does not report them (Adreno BCeNabler)
 static bool bcn_force_enabled = false;
 
-static void debug_log_message(std::string_view msg) {
+static void debug_log_message(std::string_view msg, bool is_performance = false) {
     // the validation layer only sees the formats the driver reports,
     // so it rejects BCn textures the patched driver actually supports
     if (bcn_force_enabled
         && (msg.contains("VK_FORMAT_BC") || msg.contains("VUID-vkCmdCopyBufferToImage-dstImage-01997")))
         return;
 
-    LOG_ERROR("Validation layer: {}", msg);
+    if (is_performance)
+        LOG_WARN("Validation layer (performance): {}", msg);
+    else
+        LOG_ERROR("Validation layer: {}", msg);
 }
 
 static vk::DebugUtilsMessengerEXT debug_messenger;
@@ -112,10 +115,9 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_util_callback(
     vk::DebugUtilsMessageTypeFlagsEXT message_type,
     const vk::DebugUtilsMessengerCallbackDataEXT *callback_data,
     void *pUserData) {
-    if (message_severity >= vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning
-        // for now we are not interested by performance warnings
-        && (message_type & ~vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance)) {
-        debug_log_message(callback_data->pMessage);
+    if (message_severity >= vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning) {
+        const bool is_performance = message_type == vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance;
+        debug_log_message(callback_data->pMessage, is_performance);
     }
     return VK_FALSE;
 }
@@ -131,7 +133,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_report_callback(
     const char *message,
     void *pUserData) {
     std::string msg = fmt::format(
-        "Validation layer: Vk{}:{}[0x{:X}]:I{}:L{}: {}",
+        "Vk{}:{}[0x{:X}]:I{}:L{}: {}",
         layerPrefix,
         vk::to_string(objectType),
         object,
@@ -139,7 +141,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_report_callback(
         location,
         message);
 
-    debug_log_message(msg);
+    debug_log_message(msg, flags == vk::DebugReportFlagBitsEXT::ePerformanceWarning);
 
     return VK_FALSE;
 }
@@ -521,8 +523,8 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
             // we support two debugging extensions
             if (found_debug_extension == VK_EXT_DEBUG_UTILS_EXTENSION_NAME) {
                 vk::DebugUtilsMessengerCreateInfoEXT debug_info{
-                    .messageSeverity = vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose
-                        | vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning | vk::DebugUtilsMessageSeverityFlagBitsEXT::eError,
+                    // verbose and info messages are only layer status, they are not logged
+                    .messageSeverity = vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning | vk::DebugUtilsMessageSeverityFlagBitsEXT::eError,
                     .messageType = vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral
                         | vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation | vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance,
                     .pfnUserCallback = debug_util_callback
@@ -531,7 +533,7 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
 
             } else if (found_debug_extension == VK_EXT_DEBUG_REPORT_EXTENSION_NAME) {
                 vk::DebugReportCallbackCreateInfoEXT report_info{
-                    .flags = vk::DebugReportFlagBitsEXT::eError,
+                    .flags = vk::DebugReportFlagBitsEXT::eError | vk::DebugReportFlagBitsEXT::eWarning | vk::DebugReportFlagBitsEXT::ePerformanceWarning,
                     .pfnCallback = debug_report_callback
                 };
                 debug_report = instance.createDebugReportCallbackEXT(report_info);
