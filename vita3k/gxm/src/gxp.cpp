@@ -343,6 +343,19 @@ const char *get_container_name(const uint16_t idx) {
     return "INVALID ";
 }
 
+TextureInfo get_cube_textures(const SceGxmProgram &program_gxp) {
+    TextureInfo cube_textures;
+
+    const auto parameters = program_gxp.program_parameters();
+    for (uint32_t i = 0; i < program_gxp.parameter_count; ++i) {
+        const auto &parameter = parameters[i];
+        if (parameter.category == SCE_GXM_PARAMETER_CATEGORY_SAMPLER && parameter.is_sampler_cube())
+            cube_textures[parameter.resource_index] = true;
+    }
+
+    return cube_textures;
+}
+
 TextureInfo get_textures_used(const SceGxmProgram &program_gxp) {
     TextureInfo textures_used;
 

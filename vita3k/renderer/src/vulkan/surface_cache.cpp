@@ -722,7 +722,8 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_color_surface_as_tex
         return { info.mip_view, info.texture.layout, info.texture.format, true };
     };
 
-    if (state.features.use_texture_viewport && base_format == info.format) {
+    // the surface being rendered to cannot be sampled in place: that would be a feedback loop with its color attachment
+    if (state.features.use_texture_viewport && base_format == info.format && !is_same_image) {
         // use a texture viewport
         *texture_viewport = {
             .ratio = {

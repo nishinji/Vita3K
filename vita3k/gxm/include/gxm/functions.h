@@ -108,5 +108,7 @@ int get_uniform_buffer_base(const SceGxmProgram &program, const SceGxmProgramPar
 
 using TextureInfo = std::bitset<SCE_GXM_MAX_TEXTURE_UNITS>;
 TextureInfo get_textures_used(const SceGxmProgram &program_gxp);
+// the texture units the program samples as cube maps
+TextureInfo get_cube_textures(const SceGxmProgram &program_gxp);
 
 } // namespace gxp
