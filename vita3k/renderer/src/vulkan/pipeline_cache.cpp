@@ -672,7 +672,7 @@ vk::RenderPass PipelineCache::retrieve_render_pass(vk::Format format, bool force
         .finalLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal
     };
 
-    std::array<vk::SubpassDependency, 5> dependencies;
+    std::array<vk::SubpassDependency, 4> dependencies;
 
     // external dependency
     // we want the previous render pass to be done when we reach the fragment stage / stencil*depth testing
@@ -734,16 +734,9 @@ vk::RenderPass PipelineCache::retrieve_render_pass(vk::Format format, bool force
         .dependencyFlags = vk::DependencyFlagBits::eByRegion
     };
 
-    // mid-scene flush
-    // unity games use it to write to a buffer in a vertex shader then use it as the vertex input in the next draw
-    dependencies[4] = {
-        .srcSubpass = 0,
-        .dstSubpass = 0,
-        .srcStageMask = vk::PipelineStageFlagBits::eVertexShader,
-        .dstStageMask = vk::PipelineStageFlagBits::eVertexInput,
-        .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
-        .dstAccessMask = vk::AccessFlagBits::eVertexAttributeRead
-    };
+    // A mid-scene flush (vertex shader write -> vertex input read) cannot be a self-dependency:
+    // the vertex input stage comes before the vertex shader. mid_scene_flush ends the render pass
+    // and records its barrier outside of it instead.
 
     vk::RenderPassCreateInfo pass_info{};
     vk::AttachmentDescription attachments[] = { color_attachment, ds_attachment };

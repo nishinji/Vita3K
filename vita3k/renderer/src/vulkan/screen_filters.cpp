@@ -248,7 +248,19 @@ void SinglePassScreenFilter::render(bool is_pre_renderpass, vk::ImageView src_im
             vertex_buffer_data[3].uv[0] = uvs[0];
             vertex_buffer_data[3].uv[1] = uvs[3];
 
-            screen.current_cmd_buffer.updateBuffer(vao.buffer, screen.swapchain_image_idx * sizeof(screen_vertices_t), sizeof(screen_vertices_t), &vertex_buffer_data);
+            const vk::DeviceSize vertices_offset = screen.swapchain_image_idx * sizeof(screen_vertices_t);
+            screen.current_cmd_buffer.updateBuffer(vao.buffer, vertices_offset, sizeof(screen_vertices_t), &vertex_buffer_data);
+            const vk::BufferMemoryBarrier vertices_barrier{
+                .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+                .dstAccessMask = vk::AccessFlagBits::eVertexAttributeRead,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .buffer = vao.buffer,
+                .offset = vertices_offset,
+                .size = sizeof(screen_vertices_t)
+            };
+            screen.current_cmd_buffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eVertexInput,
+                {}, {}, vertices_barrier, {});
             last_uvs[screen.swapchain_image_idx] = uvs;
         }
 

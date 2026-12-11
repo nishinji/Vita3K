@@ -123,6 +123,8 @@ struct VKState : public renderer::State {
     uint64_t last_frame_waited = 0;
 
     vkutil::Image default_image;
+    // bound in place of a texture for the shaders that sample a cube map (uses the default image sampler)
+    vkutil::Image default_cube_image;
     // bound in place of the mask of the render targets which have none
     vkutil::Image default_mask;
     vkutil::Buffer default_buffer;
@@ -133,6 +135,8 @@ struct VKState : public renderer::State {
     bool support_standard_layout = false;
     bool support_rasterized_order_access = false;
     bool support_native_rgba4_surface = false;
+    // VK_KHR_sampler_mirror_clamp_to_edge, needed for the mirror clamp address mode
+    bool support_mirror_clamp_to_edge = false;
     LinuxSurfaceType linux_surface_type = LinuxSurfaceType::Unknown;
 
 #ifdef __ANDROID__

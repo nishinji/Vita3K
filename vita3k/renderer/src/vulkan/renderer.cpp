@@ -93,30 +93,17 @@ static vk::InstanceCreateFlags configure_portability_enumeration(std::vector<con
 }
 #endif
 
+// set when BCn textures are used on a driver that does not report them (Adreno BCeNabler)
+static bool bcn_force_enabled = false;
+
 static void debug_log_message(std::string_view msg) {
-    static const char *ignored_errors[] = {
-        "VUID-vkCmdDrawIndexed-None-02721", // using r8g8b8a8 with non-multiple of 4 stride
-        "VUID-VkImageViewCreateInfo-usage-02275", // srgb does not support the storage format
-        "VUID-VkImageCreateInfo-imageCreateMaxMipLevels-02251", // srgb does not support the storage format
-        "VUID-vkCmdPipelineBarrier-pDependencies-02285", // shader write -> vertex input read self-dependency, wrong error
-        "VUID-vkCmdDrawIndexed-None-09003", // reading from color attachment, works on most GPUs with a general layout
-        "VUID-vkCmdDrawIndexed-None-06538", // reading from color attachment
-        "VUID-vkCmdDrawIndexed-None-09000", // reading from color attachment
-        "VKDBGUTILWARN003", // Some Adreno warning
-        "VK_FORMAT_BC", // BCn patch
-        "VUID-vkCmdCopyBufferToImage-dstImage-01997" // BCn patch
-    };
+    // the validation layer only sees the formats the driver reports,
+    // so it rejects BCn textures the patched driver actually supports
+    if (bcn_force_enabled
+        && (msg.contains("VK_FORMAT_BC") || msg.contains("VUID-vkCmdCopyBufferToImage-dstImage-01997")))
+        return;
 
-    bool log_error = true;
-    for (auto ignored_error : ignored_errors) {
-        if (msg.contains(ignored_error)) {
-            log_error = false;
-            break;
-        }
-    }
-
-    if (log_error)
-        LOG_ERROR("Validation layer: {}", msg);
+    LOG_ERROR("Validation layer: {}", msg);
 }
 
 static vk::DebugUtilsMessengerEXT debug_messenger;
@@ -216,9 +203,11 @@ static bool detect_patch_bcn(bool *support_dxt) {
             return false;
         }
         *support_dxt = true;
+        bcn_force_enabled = true;
     } else if (type == ADRENOTOOLS_BCN_BLOB) {
         LOG_INFO("BCeNabler skipped, blob BCN support is present");
         *support_dxt = true;
+        bcn_force_enabled = true;
     }
 
     return true;
@@ -702,6 +691,8 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
             { vk::EXTDepthRangeUnrestrictedExtensionName, &support_depth_range_unrestricted },
             { vk::EXTDepthClampZeroOneExtensionName, &support_depth_clamp_zero_one },
             { vk::KHRDepthClampZeroOneExtensionName, &support_depth_clamp_zero_one },
+            // needed for the mirror clamp texture address mode
+            { vk::KHRSamplerMirrorClampToEdgeExtensionName, &support_mirror_clamp_to_edge },
 #ifdef __APPLE__
             // Needed to create the MoltenVK device
             { vk::KHRPortabilitySubsetExtensionName, &temp_bool },
@@ -968,6 +959,35 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
         };
         cmd_buffer.clearColorImage(default_image.image, vk::ImageLayout::eTransferDstOptimal, white, vkutil::color_subresource_range);
         default_image.transition_to(cmd_buffer, vkutil::ImageLayout::StorageImage);
+
+        // the same for the shaders that sample a cube map
+        default_cube_image = vkutil::Image(1, 1, vk::Format::eR8G8B8A8Unorm);
+        const vk::ImageCreateInfo cube_image_info{
+            .flags = vk::ImageCreateFlagBits::eCubeCompatible,
+            .imageType = vk::ImageType::e2D,
+            .format = default_cube_image.format,
+            .extent = { 1, 1, 1 },
+            .mipLevels = 1,
+            .arrayLayers = 6,
+            .samples = vk::SampleCountFlagBits::e1,
+            .tiling = vk::ImageTiling::eOptimal,
+            .usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
+            .sharingMode = vk::SharingMode::eExclusive,
+            .initialLayout = vk::ImageLayout::eUndefined
+        };
+        std::tie(default_cube_image.image, default_cube_image.allocation) = allocator.createImage(cube_image_info, vkutil::vma_auto_alloc);
+        const vk::ImageSubresourceRange cube_range{ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 6 };
+        const vk::ImageViewCreateInfo cube_view_info{
+            .image = default_cube_image.image,
+            .viewType = vk::ImageViewType::eCube,
+            .format = default_cube_image.format,
+            .components = vkutil::default_comp_mapping,
+            .subresourceRange = cube_range
+        };
+        default_cube_image.view = device.createImageView(cube_view_info);
+        default_cube_image.transition_to(cmd_buffer, vkutil::ImageLayout::TransferDst, cube_range);
+        cmd_buffer.clearColorImage(default_cube_image.image, vk::ImageLayout::eTransferDstOptimal, white, cube_range);
+        default_cube_image.transition_to(cmd_buffer, vkutil::ImageLayout::StorageImage, cube_range);
         vkutil::end_single_time_command(device, general_queue, general_command_pool, cmd_buffer);
 
         // the mask of the render targets that don't need one
@@ -1154,6 +1174,7 @@ void VKState::cleanup() {
     buffer_trapping.trapped_buffers.clear();
 
     default_image.destroy();
+    default_cube_image.destroy();
     default_mask.destroy();
     default_buffer.destroy();
 

@@ -260,6 +260,9 @@ struct VKContext : public renderer::Context {
 
     vk::DescriptorImageInfo vertex_textures[SCE_GXM_MAX_TEXTURE_UNITS] = {};
     vk::DescriptorImageInfo fragment_textures[SCE_GXM_MAX_TEXTURE_UNITS] = {};
+    // bit i is set when the view bound to texture unit i is a cube view
+    TextureInfo vertex_textures_cube;
+    TextureInfo fragment_textures_cube;
 
     bool vertex_uniform_storage_allocated = false;
     bool fragment_uniform_storage_allocated = false;
@@ -337,6 +340,9 @@ struct VKContext : public renderer::Context {
     vk::DescriptorSet last_vert_texture_descriptor;
     uint16_t last_frag_texture_count = ~0;
     vk::DescriptorSet last_frag_texture_descriptor;
+    // the cube textures of the programs the last descriptor sets were written for
+    TextureInfo last_vert_cube_textures;
+    TextureInfo last_frag_cube_textures;
 
     VKRenderTarget *render_target = nullptr;
     vk::Viewport viewport;

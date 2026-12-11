@@ -809,7 +809,8 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_color_surface_as_tex
         return { info.mip_view, info.texture.layout, info.texture.format, true };
     };
 
-    if (state.features.use_texture_viewport && base_format == info.format) {
+    // the surface being rendered to cannot be sampled in place: that would be a feedback loop with its color attachment
+    if (state.features.use_texture_viewport && base_format == info.format && !is_same_image) {
         // use a texture viewport
         *texture_viewport = {
             .ratio = {
@@ -859,8 +860,11 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_color_surface_as_tex
 
         // the texture keeps its content between scenes, so only what was drawn since needs a copy
         const bool image_to_image = bytes_per_pixel_requested == bytes_per_pixel_in_store;
-        const int32_t copy_width = static_cast<int32_t>(std::min<uint32_t>(width, info.width));
-        const int32_t copy_height = static_cast<int32_t>(std::min<uint32_t>(height, info.height));
+        // the texture may start inside the surface, only copy what the surface holds
+        const uint32_t surface_width_left = info.width > start_x ? info.width - start_x : 0;
+        const uint32_t surface_height_left = info.height > start_sourced_line ? info.height - start_sourced_line : 0;
+        const int32_t copy_width = static_cast<int32_t>(std::min<uint32_t>(width, surface_width_left));
+        const int32_t copy_height = static_cast<int32_t>(std::min<uint32_t>(height, surface_height_left));
         int32_t part_x0 = 0, part_y0 = 0, part_x1 = copy_width, part_y1 = copy_height;
         bool partial_copy = false;
         if (casted && casted->valid && image_to_image) {
@@ -959,19 +963,22 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_color_surface_as_tex
             vk::PipelineStageFlagBits::eTransfer, vk::DependencyFlags(), source_barrier, {}, {});
 
         if (image_to_image) {
-            vk::ImageCopy image_copy{
-                .srcSubresource = vkutil::color_subresource_layer,
-                .srcOffset = { static_cast<int32_t>(start_x) + part_x0, static_cast<int32_t>(start_sourced_line) + part_y0, 0 },
-                .dstSubresource = vkutil::color_subresource_layer,
-                .dstOffset = { part_x0, part_y0, 0 },
-                .extent = {
-                    // Don't try to copy what is in the stride
-                    static_cast<uint32_t>(part_x1 - part_x0),
-                    static_cast<uint32_t>(part_y1 - part_y0),
-                    1 }
-            };
-            cmd_buffer.copyImage(info.texture.image, vk::ImageLayout::eGeneral, casted->texture.image, vk::ImageLayout::eTransferDstOptimal, image_copy);
-        } else {
+            // nothing to copy when the texture lies outside of the surface
+            if (part_x1 > part_x0 && part_y1 > part_y0) {
+                vk::ImageCopy image_copy{
+                    .srcSubresource = vkutil::color_subresource_layer,
+                    .srcOffset = { static_cast<int32_t>(start_x) + part_x0, static_cast<int32_t>(start_sourced_line) + part_y0, 0 },
+                    .dstSubresource = vkutil::color_subresource_layer,
+                    .dstOffset = { part_x0, part_y0, 0 },
+                    .extent = {
+                        // Don't try to copy what is in the stride
+                        static_cast<uint32_t>(part_x1 - part_x0),
+                        static_cast<uint32_t>(part_y1 - part_y0),
+                        1 }
+                };
+                cmd_buffer.copyImage(info.texture.image, vk::ImageLayout::eGeneral, casted->texture.image, vk::ImageLayout::eTransferDstOptimal, image_copy);
+            }
+        } else if (surface_height_left > 0) {
             LOG_INFO_ONCE("Game is doing typeless copies");
             // We must use a transition buffer
             vk::DeviceSize buffer_size = stride_bytes * static_cast<size_t>(state.res_multiplier * align(height, 4)) + start_x * bytes_per_pixel_requested;
@@ -992,7 +999,7 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_color_surface_as_tex
                 .imageOffset = { 0,
                     static_cast<int32_t>(start_sourced_line),
                     0 },
-                .imageExtent = { info.width, height, 1 }
+                .imageExtent = { info.width, std::min(height, surface_height_left), 1 }
             };
             cmd_buffer.copyImageToBuffer(info.texture.image, vk::ImageLayout::eGeneral, casted->transition_buffer.buffer, copy_image_buffer);
 
