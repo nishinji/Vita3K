@@ -163,6 +163,9 @@ VKContext::VKContext(VKState &state, MemState &mem)
 }
 
 VKContext::~VKContext() {
+    // the last submitted command buffers can still use the objects destroyed below
+    state.device.waitIdle();
+
     std::erase(state.contexts, this);
     for (auto pool : visibility_query_pools)
         state.device.destroy(pool);
@@ -196,7 +199,8 @@ VKRenderTarget::VKRenderTarget(VKState &state, const SceGxmRenderTargetParams &p
     // transition images to their right state
     vk::CommandBuffer cmd_buffer = vkutil::create_single_time_command(state.device, state.general_command_pool);
     // depth stencil
-    depthstencil.transition_to_discard(cmd_buffer, vkutil::ImageLayout::DepthStencilAttachment, vkutil::ds_subresource_range);
+    // the layout the render passes leave it in, and the one those loading it start from
+    depthstencil.transition_to_discard(cmd_buffer, vkutil::ImageLayout::DepthStencilReadOnly, vkutil::ds_subresource_range);
     {
         std::lock_guard<std::mutex> lock(state.queue_mutex);
         vkutil::end_single_time_command(state.device, state.general_queue, state.general_command_pool, cmd_buffer);

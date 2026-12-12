@@ -95,12 +95,18 @@ static vk::InstanceCreateFlags configure_portability_enumeration(std::vector<con
 
 // set when BCn textures are used on a driver that does not report them (Adreno BCeNabler)
 static bool bcn_force_enabled = false;
+// set when the guest memory is mapped for the GPU
+static bool memory_mapping_enabled = false;
 
 static void debug_log_message(std::string_view msg, bool is_performance = false) {
     // the validation layer only sees the formats the driver reports,
     // so it rejects BCn textures the patched driver actually supports
     if (bcn_force_enabled
         && (msg.contains("VK_FORMAT_BC") || msg.contains("VUID-vkCmdCopyBufferToImage-dstImage-01997")))
+        return;
+
+    // TODO: memory mapping reads vertex streams in place, so misaligned ones are not repacked
+    if (memory_mapping_enabled && msg.contains("-None-02721"))
         return;
 
     if (is_performance)
@@ -1091,6 +1097,7 @@ void VKState::late_init(const Config &cfg, const std::string_view game_id, MemSt
         mapping_method = request_mapping;
 
     features.enable_memory_mapping = mapping_method != MappingMethod::Disabled;
+    memory_mapping_enabled = features.enable_memory_mapping;
 
 #ifdef __ANDROID__
     if (mapping_method == MappingMethod::NativeBuffer) {

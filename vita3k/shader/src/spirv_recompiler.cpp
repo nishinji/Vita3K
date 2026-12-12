@@ -362,13 +362,16 @@ static spv::Id create_builtin_sampler(spv::Builder &b, const FeatureState &featu
         format = spv::ImageFormat::ImageFormatRgba8;
 
     switch (format) {
-    case spv::ImageFormatRg32f:
-    case spv::ImageFormatRgb10A2:
-    case spv::ImageFormatR11fG11fB10f:
-        // these storage formats are not part of the base set
-        b.addCapability(spv::CapabilityStorageImageExtendedFormats);
+    // the base set of storage formats
+    case spv::ImageFormatUnknown:
+    case spv::ImageFormatRgba32f:
+    case spv::ImageFormatRgba16f:
+    case spv::ImageFormatR32f:
+    case spv::ImageFormatRgba8:
+    case spv::ImageFormatRgba8Snorm:
         break;
     default:
+        b.addCapability(spv::CapabilityStorageImageExtendedFormats);
         break;
     }
 
@@ -417,6 +420,28 @@ static void create_fragment_inputs(spv::Builder &b, SpirvShaderParameters &param
 
     std::uint32_t pa_offset = 0;
     std::uint32_t anon_tex_count = 0;
+    const auto get_input_dtype = [](const std::uint32_t attribute_info) {
+        const std::uint32_t input_id = attribute_info & 0x4000F000;
+        const std::uint32_t input_type = attribute_info & 0x30100000;
+        if (input_type == 0x20000000)
+            return DataType::F16;
+        if (input_type == 0x10000000)
+            return DataType::C10;
+        if (input_type == 0x100000)
+            return (input_id == 0xA000 || input_id == 0xB000) ? DataType::F32 : DataType::UINT8;
+        return (input_id != 0xA000 && input_id != 0xB000) ? DataType::F32 : DataType::UINT8;
+    };
+
+    // a varying read several times must be declared once, relaxed only if every read is
+    std::unordered_map<std::uint32_t, spv::Id> declared_inputs;
+    std::unordered_map<std::uint32_t, bool> input_full_precision;
+    {
+        auto desc = descriptor;
+        for (size_t i = 0; i < vertex_varyings_ptr->varyings_count; i++, desc++) {
+            if ((desc->attribute_info & 0x4000F000) != 0xF000)
+                input_full_precision[desc->attribute_info & 0x4000F000] |= get_data_type_size(get_input_dtype(desc->attribute_info)) >= 4;
+        }
+    }
 
     const SceGxmProgramParameter *const gxp_parameters = program.program_parameters();
 
@@ -448,26 +473,7 @@ static void create_fragment_inputs(spv::Builder &b, SpirvShaderParameters &param
                 pa_loc = name_map.at(input_id).second;
             }
 
-            std::string_view pa_type = "uchar";
-            DataType pa_dtype = DataType::UINT8;
-
-            uint32_t input_type = (descriptor->attribute_info & 0x30100000);
-
-            if (input_type == 0x20000000) {
-                pa_type = "half";
-                pa_dtype = DataType::F16;
-            } else if (input_type == 0x10000000) {
-                pa_type = "fixed";
-                pa_dtype = DataType::C10;
-            } else if (input_type == 0x100000) {
-                if (input_id == 0xA000 || input_id == 0xB000) {
-                    pa_type = "float";
-                    pa_dtype = DataType::F32;
-                }
-            } else if (input_id != 0xA000 && input_id != 0xB000) {
-                pa_type = "float";
-                pa_dtype = DataType::F32;
-            }
+            const DataType pa_dtype = get_input_dtype(descriptor->attribute_info);
 
             // Create PA Iterator SPIR-V variable
             const auto num_comp = ((descriptor->attribute_info >> 22) & 3) + 1;
@@ -500,12 +506,15 @@ static void create_fragment_inputs(spv::Builder &b, SpirvShaderParameters &param
                 res_multiplier = b.createCompositeConstruct(v4, { res_multiplier, res_multiplier, one, one });
 
                 pa_iter_var = b.createBinOp(spv::OpFDiv, v4, pa_iter_var, res_multiplier);
+            } else if (const auto declared = declared_inputs.find(input_id); declared != declared_inputs.end()) {
+                pa_iter_var = declared->second;
             } else {
-                spv::Decoration precision = get_data_type_size(pa_dtype) < 4 ? spv::DecorationRelaxedPrecision : spv::NoPrecision;
+                const spv::Decoration precision = input_full_precision[input_id] ? spv::NoPrecision : spv::DecorationRelaxedPrecision;
                 pa_iter_var = b.createVariable(precision, spv::StorageClassInput, pa_iter_type, pa_name.c_str());
                 b.addDecoration(pa_iter_var, spv::DecorationLocation, pa_loc);
 
                 translation_state.interfaces.push_back(pa_iter_var);
+                declared_inputs.emplace(input_id, pa_iter_var);
             }
 
             translation_state.var_to_regs.push_back(
@@ -515,6 +524,7 @@ static void create_fragment_inputs(spv::Builder &b, SpirvShaderParameters &param
                     pa_iter_size,
                     pa_dtype,
                     false });
+            const std::string_view pa_type = (pa_dtype == DataType::F16) ? "half" : (pa_dtype == DataType::C10) ? "fixed" : (pa_dtype == DataType::F32) ? "float" : "uchar";
             LOG_DEBUG("Iterator: pa{} = ({}{}) {}", pa_offset, pa_type, num_comp, pa_name);
 
             bool do_coord = false;
@@ -2288,8 +2298,33 @@ void spirv_disasm_print(const usse::SpirvCode &spirv_binary, std::string *spirv_
     LOG_DEBUG("SPIR-V Disassembly:\n{}", spirv_dump ? *spirv_dump : spirv_disasm.str());
 }
 
+// must match the format of the surface (renderer::vulkan::color::translate_format)
 static spv::ImageFormat translate_color_format(const SceGxmColorBaseFormat format) {
     switch (format) {
+    case SCE_GXM_COLOR_BASE_FORMAT_U8:
+        return spv::ImageFormat::ImageFormatR8;
+    case SCE_GXM_COLOR_BASE_FORMAT_S8:
+        return spv::ImageFormat::ImageFormatR8Snorm;
+    case SCE_GXM_COLOR_BASE_FORMAT_U16:
+        return spv::ImageFormat::ImageFormatR16;
+    case SCE_GXM_COLOR_BASE_FORMAT_S16:
+        return spv::ImageFormat::ImageFormatR16Snorm;
+    case SCE_GXM_COLOR_BASE_FORMAT_F16:
+        return spv::ImageFormat::ImageFormatR16f;
+    case SCE_GXM_COLOR_BASE_FORMAT_F32:
+        return spv::ImageFormat::ImageFormatR32f;
+
+    case SCE_GXM_COLOR_BASE_FORMAT_U8U8:
+        return spv::ImageFormat::ImageFormatRg8;
+    case SCE_GXM_COLOR_BASE_FORMAT_S8S8:
+        return spv::ImageFormat::ImageFormatRg8Snorm;
+    case SCE_GXM_COLOR_BASE_FORMAT_U16U16:
+        return spv::ImageFormat::ImageFormatRg16;
+    case SCE_GXM_COLOR_BASE_FORMAT_S16S16:
+        return spv::ImageFormat::ImageFormatRg16Snorm;
+    case SCE_GXM_COLOR_BASE_FORMAT_F16F16:
+        return spv::ImageFormat::ImageFormatRg16f;
+
     case SCE_GXM_COLOR_BASE_FORMAT_U8U8U8U8:
         return spv::ImageFormat::ImageFormatRgba8;
 
