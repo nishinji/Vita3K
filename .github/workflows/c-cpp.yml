@@ -14,6 +14,8 @@ env:
   SCCACHE_GHA_ENABLED: "true"
   # The VitaAutotests commit to test with. Bump it to pick up new tests.
   AUTOTESTS_REF: 351baa6620d7ce9f01c5e8ec21f0ecc528fc4b5d
+  # The VitaAutotests commit with the render tests, the head of Vita3K/VitaAutotests#77
+  RENDERTESTS_REF: 4bc6389c3cf6d12952a46c091458e10582f47858
 
 jobs:
   desktop-build:
@@ -285,6 +287,70 @@ jobs:
         run: |
           chmod +x vita3k/bin/Vita3K
           bash ./.ci/run-autotests.sh vita3k/bin/Vita3K autotests
+
+  rendertests:
+    name: Render tests (linux-x64)
+    # The render tests draw with libgxm and compare the captures with the images a Vita gives. Vita3K
+    # doesn't match all of them yet, so a failing run doesn't fail the build, and the captures with the
+    # images of the pixels that differ are uploaded to look at.
+    needs: linux-x64-build
+    runs-on: ubuntu-26.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up the Linux environment
+        run: bash ./.ci/setup-linux.sh
+
+      # lavapipe and llvmpipe, Mesa's CPU drivers for Vulkan and OpenGL
+      - name: Install the render tests' dependencies
+        run: sudo apt-get -y install mesa-vulkan-drivers libgl1-mesa-dri libegl1 python3
+
+      - name: Install Qt 6.11.0
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          modules: qtmultimedia
+          cache: true
+          install-deps: 'true'
+
+      - name: Download the Linux x64 build
+        uses: actions/download-artifact@v8
+        with:
+          pattern: vita3k-*-linux-x64
+          merge-multiple: true
+          path: vita3k
+
+      - name: Check out the render tests
+        uses: actions/checkout@v7
+        with:
+          repository: Vita3K/VitaAutotests
+          ref: ${{ env.RENDERTESTS_REF }}
+          path: rendertests
+
+      - name: Build the render tests
+        run: bash ./.ci/build-autotests.sh rendertests
+
+      - name: Make Vita3K executable
+        run: chmod +x vita3k/bin/Vita3K
+
+      # The tests Vita3K doesn't match yet are expected to fail, so these steps never fail the build
+      - name: Run the render tests (Vulkan)
+        continue-on-error: true
+        run: bash ./.ci/run-rendertests.sh Vulkan vita3k/bin/Vita3K rendertests rendertest-results/vulkan
+
+      - name: Run the render tests (OpenGL)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: bash ./.ci/run-rendertests.sh OpenGL vita3k/bin/Vita3K rendertests rendertest-results/opengl
+
+      - name: Upload the render test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rendertest-results
+          path: rendertest-results
+          if-no-files-found: warn
 
   android-build:
     name: Android
