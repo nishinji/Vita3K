@@ -104,7 +104,9 @@ struct GLState : public renderer::State {
             // always set too: the vertex shaders read where to snap the vertices from the uniform block
             | 32u
             // and the size of the corners of TRIANGLE_POINT triangles
-            | 64u;
+            | 64u
+            // shaders reading the color of F16 surfaces read their integer storage, the bit is set without it so that the caches made with it keep their key
+            | (features.preserve_f16_nan_as_u16 ? 0u : 256u);
     }
 
     // the limits of the viewports of the context
