@@ -636,6 +636,17 @@ GLuint GLSurfaceCache::retrieve_color_surface_texture_handle(State &state, MemSt
 
                     return prepare_sampling(casted_info.texture[0]);
                 } else {
+                    if ((purpose == SurfaceTextureRetrievePurpose::SAMPLING) && info.gl_float_view[0]) {
+                        // the float view reads the stored F16 bits as they are, a copy of the whole surface on each read
+                        // took most of the frame at higher resolutions
+                        if (info.is_mipmap_dirty || (info.mipmap_decode != srgb)) {
+                            prepare_sampling(info.gl_float_view[0]);
+                            info.is_mipmap_dirty = false;
+                            info.mipmap_decode = srgb;
+                        }
+                        return info.gl_float_view[0];
+                    }
+
                     if (state.features.preserve_f16_nan_as_u16 && color::is_write_surface_stored_rawly(info.format)) {
                         if (!info.gl_expected_read_texture_view[0]) {
                             if (!info.gl_expected_read_texture_view.init(glGenTextures, glDeleteTextures)) {
@@ -817,6 +828,11 @@ void GLSurfaceCache::release_srgb_copies(const GLColorSurfaceCacheInfo &info) {
     srgb_copies.erase(info.gl_expected_read_texture_view[0]);
     for (const auto &casted : info.casted_textures)
         srgb_copies.erase(casted->texture[0]);
+}
+
+GLuint GLSurfaceCache::float_view_of(const GLuint texture) const {
+    const auto view = raw_to_float_view.find(texture);
+    return (view != raw_to_float_view.end()) ? view->second : 0;
 }
 
 GLuint GLSurfaceCache::srgb_view_of(const GLuint texture) const {
@@ -1531,19 +1547,25 @@ void GLSurfaceCache::allocate_color_storage(GLColorSurfaceCacheInfo &info, const
     glBindTexture(GL_TEXTURE_2D, texture);
     uncleared_color_textures.insert(texture);
 
-    // raw surfaces keep the F16 bit patterns in an integer texture, blending goes through a float view of it
+    // the mips an upscaled surface is sampled with
+    const GLsizei max_levels = static_cast<GLsizei>(std::log2(std::max(info.width, info.height))) + 1;
+    const GLsizei mip_levels = (res_multiplier > 1.0f) ? static_cast<GLsizei>(std::ceil(std::log2(res_multiplier))) + 1 : 1;
+    const GLsizei levels = std::min(mip_levels, max_levels);
+
+    // raw surfaces keep the F16 bit patterns in an integer texture, blending and sampling go through a float view of it
     if (store_rawly && glTextureView) {
-        glTexStorage2D(GL_TEXTURE_2D, 1, internal_format, info.width, info.height);
+        glTexStorage2D(GL_TEXTURE_2D, levels, internal_format, info.width, info.height);
         if (info.gl_float_view.init(glGenTextures, glDeleteTextures)) {
-            glTextureView(info.gl_float_view[0], GL_TEXTURE_2D, texture, GL_RGBA16F, 0, 1, 0, 1);
+            glTextureView(info.gl_float_view[0], GL_TEXTURE_2D, texture, GL_RGBA16F, 0, levels, 0, 1);
             raw_to_float_view[texture] = info.gl_float_view[0];
+            glBindTexture(GL_TEXTURE_2D, info.gl_float_view[0]);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glBindTexture(GL_TEXTURE_2D, texture);
         }
     } else if (can_view_as_srgb(internal_format)) {
         // Gamma corrected draws and reads go through an sRGB view instead of respecifying the storage,
         // which AMD keeps sampling with the previous format
-        const GLsizei max_levels = static_cast<GLsizei>(std::log2(std::max(info.width, info.height))) + 1;
-        const GLsizei mip_levels = (res_multiplier > 1.0f) ? static_cast<GLsizei>(std::ceil(std::log2(res_multiplier))) + 1 : 1;
-        const GLsizei levels = std::min(mip_levels, max_levels);
         glTexStorage2D(GL_TEXTURE_2D, levels, GL_RGBA8, info.width, info.height);
         if (info.gl_srgb_view.init(glGenTextures, glDeleteTextures)) {
             glTextureView(info.gl_srgb_view[0], GL_TEXTURE_2D, texture, GL_SRGB8_ALPHA8, 0, levels, 0, 1);

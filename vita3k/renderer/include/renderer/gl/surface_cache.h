@@ -189,6 +189,8 @@ public:
     GLuint find_color_surface(const SurfaceDesc &surface) const;
     // The texture with the depth or stencil samples of the surface, null if there is none
     const GLDepthStencilSurfaceCacheInfo *find_samples(const SurfaceDesc &surface) const;
+    // The float view of a surface stored rawly, which reads its F16 bits
+    GLuint float_view_of(GLuint texture) const;
     void set_color_surface_srgb(Ptr<void> address, bool srgb);
     void flush_srgb_attachment(GLuint texture);
     // the texture unit samples this surface with gamma, or something else when surface is 0

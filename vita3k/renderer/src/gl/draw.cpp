@@ -415,8 +415,13 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
         // and must average them decoded
         GLint sampled_texture = 0;
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &sampled_texture);
-        const GLuint view = renderer.surface_cache.srgb_view_of(context.current_color_attachment);
-        generate_surface_mipmaps((view && static_cast<GLuint>(sampled_texture) == view) ? view : context.current_color_attachment, renderer.res_multiplier);
+        // or the float view of a surface stored rawly, whose integer storage has no mips to generate
+        GLuint mipmapped = context.current_color_attachment;
+        for (const GLuint view : { renderer.surface_cache.srgb_view_of(context.current_color_attachment), renderer.surface_cache.float_view_of(context.current_color_attachment) }) {
+            if (view && static_cast<GLuint>(sampled_texture) == view)
+                mipmapped = view;
+        }
+        generate_surface_mipmaps(mipmapped, renderer.res_multiplier);
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(sampled_texture));
     }
 

@@ -518,6 +518,8 @@ void sync_texture(GLState &state, GLContext &context, MemState &mem, std::size_t
 
     const SceGxmColorBaseFormat target_base_format = gxm::get_base_format(target.colorFormat);
     const bool target_stored_rawly = state.features.preserve_f16_nan_as_u16 && color::is_write_surface_stored_rawly(target_base_format);
+    // a surface stored rawly is sampled through its float view, which needs the texture barrier to see the earlier draws
+    const GLuint target_float_view = (target_stored_rawly && state.features.support_texture_barrier) ? state.surface_cache.float_view_of(context.current_color_attachment) : 0;
 
     // Guest memory never has the pixels of a scene when surfaces can't be stored
     TextureSource source;
@@ -526,8 +528,8 @@ void sync_texture(GLState &state, GLContext &context, MemState &mem, std::size_t
     // Another surface can have newer pixels in the memory of the target
     const bool target_is_newest = !GLState::can_store_surfaces || state.disable_surface_sync || source.color == data_addr;
 
-    if (can_be_surface && target.data.address() == data_addr && target_is_newest && !covers_part_of_target && !target_stored_rawly) {
-        texture_as_surface = context.current_color_attachment;
+    if (can_be_surface && target.data.address() == data_addr && target_is_newest && !covers_part_of_target && (!target_stored_rawly || target_float_view)) {
+        texture_as_surface = target_stored_rawly ? target_float_view : context.current_color_attachment;
         if (texture.gamma_mode) {
             if (const GLuint view = state.surface_cache.srgb_view_of(static_cast<GLuint>(texture_as_surface)))
                 texture_as_surface = view;
