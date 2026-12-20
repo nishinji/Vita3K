@@ -113,6 +113,15 @@ struct GLDepthStencilSurfaceCacheInfo : public GLSurfaceCacheInfo {
 };
 
 void generate_surface_mipmaps(GLuint texture, float res_multiplier);
+// Up to 4x the shaders take the footprint of the native texels of an upscaled surface from its level 0, past it they
+// sample its mips. The GLSL shaders of Android do not take the footprint: they sample the mips from 2x.
+inline bool surface_mips_needed(float res_multiplier) {
+#ifdef __ANDROID__
+    return res_multiplier > 1.0f;
+#else
+    return res_multiplier > 4.0f;
+#endif
+}
 
 class GLSurfaceCache {
 private:

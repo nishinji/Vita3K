@@ -472,7 +472,7 @@ GLuint GLSurfaceCache::retrieve_color_surface_texture_handle(State &state, MemSt
             }
 
             const auto prepare_sampling = [&](GLuint texture) {
-                if ((purpose == SurfaceTextureRetrievePurpose::SAMPLING) && (state.res_multiplier > 1.0f) && !color::is_write_surface_non_linearity_filtering(base_format)) {
+                if ((purpose == SurfaceTextureRetrievePurpose::SAMPLING) && surface_mips_needed(state.res_multiplier) && !color::is_write_surface_non_linearity_filtering(base_format)) {
                     // earlier draws may have written the surface through image stores
                     if (state.features.should_use_shader_interlock())
                         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT);
@@ -1138,7 +1138,7 @@ GLuint GLSurfaceCache::retrieve_ping_pong_color_surface_texture_handle(Ptr<void>
         info.is_ping_pong_mipmapped = false;
     }
 
-    if ((mipmap_res_multiplier > 1.0f) && !info.is_ping_pong_mipmapped) {
+    if (surface_mips_needed(mipmap_res_multiplier) && !info.is_ping_pong_mipmapped) {
         generate_surface_mipmaps(info.gl_ping_pong_texture[0], mipmap_res_multiplier);
         info.is_ping_pong_mipmapped = true;
     }
@@ -1591,7 +1591,7 @@ void GLSurfaceCache::allocate_color_storage(GLColorSurfaceCacheInfo &info, const
 
     // the mips an upscaled surface is sampled with
     const GLsizei max_levels = static_cast<GLsizei>(std::log2(std::max(info.width, info.height))) + 1;
-    const GLsizei mip_levels = (res_multiplier > 1.0f) ? static_cast<GLsizei>(std::ceil(std::log2(res_multiplier))) + 1 : 1;
+    const GLsizei mip_levels = surface_mips_needed(res_multiplier) ? static_cast<GLsizei>(std::ceil(std::log2(res_multiplier))) + 1 : 1;
     const GLsizei levels = std::min(mip_levels, max_levels);
 
     // raw surfaces keep the F16 bit patterns in an integer texture, blending and sampling go through a float view of it

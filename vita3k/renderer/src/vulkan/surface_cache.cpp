@@ -212,7 +212,8 @@ void VKSurfaceCache::cleanup() {
 }
 
 uint32_t VKSurfaceCache::get_surface_mip_levels(vk::Format format, uint32_t width, uint32_t height) {
-    if (state.res_multiplier <= 1.0f)
+    // up to 4x the shaders take the footprint of the native texels from level 0
+    if (state.res_multiplier <= 4.0f)
         return 1;
 
     auto it = mipmappable_formats.find(format);
@@ -227,6 +228,20 @@ uint32_t VKSurfaceCache::get_surface_mip_levels(vk::Format format, uint32_t widt
 
     const uint32_t wanted = static_cast<uint32_t>(std::ceil(std::log2(state.res_multiplier))) + 1;
     return std::min<uint32_t>(wanted, std::bit_width(std::max(width, height)));
+}
+
+bool VKSurfaceCache::takes_level0_footprint(vk::Format format) {
+    if (state.res_multiplier <= 1.0f || state.res_multiplier > 4.0f)
+        return false;
+
+    // the formats only depend on the device, there is one
+    static std::map<vk::Format, bool> filterable_formats;
+    auto it = filterable_formats.find(format);
+    if (it == filterable_formats.end()) {
+        const vk::FormatFeatureFlags features = state.physical_device.getFormatProperties(format).optimalTilingFeatures;
+        it = filterable_formats.emplace(format, static_cast<bool>(features & vk::FormatFeatureFlagBits::eSampledImageFilterLinear)).first;
+    }
+    return it->second;
 }
 
 void VKSurfaceCache::generate_mipmaps(vkutil::Image &image, uint32_t mip_levels) {

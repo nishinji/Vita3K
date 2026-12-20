@@ -539,7 +539,7 @@ void sync_texture(GLState &state, GLContext &context, MemState &mem, std::size_t
         filterable_surface = !color::is_write_surface_non_linearity_filtering(target_base_format);
         if (index < SCE_GXM_MAX_TEXTURE_UNITS) {
             const uint32_t bit = 1U << index;
-            if (filterable_surface && !point_sampled && (state.res_multiplier > 1.0f))
+            if (filterable_surface && !point_sampled && surface_mips_needed(state.res_multiplier))
                 context.self_sampling_mipmap_units |= bit;
             else
                 context.self_sampling_mipmap_units &= ~bit;
@@ -593,7 +593,7 @@ void sync_texture(GLState &state, GLContext &context, MemState &mem, std::size_t
                     if (texture_as_surface == surface)
                         // stored as sRGB: if a later draw stores it as RGBA8, the unit must still decode
                         state.surface_cache.set_gamma_sampling(index, surface);
-                    else if (filterable_surface && (state.res_multiplier > 1.0f))
+                    else if (filterable_surface && surface_mips_needed(state.res_multiplier))
                         generate_surface_mipmaps(static_cast<GLuint>(texture_as_surface), state.res_multiplier);
                 }
             }

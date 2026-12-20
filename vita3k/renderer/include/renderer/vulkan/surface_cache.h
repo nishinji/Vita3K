@@ -218,6 +218,8 @@ private:
     vk::ImageView retrieve_alternate_view(ColorSurfaceCacheInfo &info, vk::Format format, vk::ComponentMapping mapping, uint32_t levels, bool sampled_only);
 
 public:
+    // up to 4x the surfaces have no mips, the shaders take the footprint of their native texels from level 0
+    bool takes_level0_footprint(vk::Format format);
     // a draw of the current scene may write anywhere in this area of its color surface
     void note_draw_scissor(const vk::Rect2D &scissor) {
         written_x0 = std::min(written_x0, scissor.offset.x);
