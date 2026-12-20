@@ -502,7 +502,10 @@ GLuint GLSurfaceCache::retrieve_color_surface_as_texture(State &state, Address s
     const bool srgb = gxm_texture.gamma_mode != 0;
     const bool is_whole = x == 0 && y == 0 && width == info->width && height == info->height && format == stored_format;
     const bool stored_rawly = state.features.preserve_f16_nan_as_u16 && color::is_write_surface_stored_rawly(stored_format);
-    if (!is_whole || stored_rawly) {
+    // The float view reads the stored F16 bits as they are. A copy of the whole surface after each scene took most of the
+    // frame at higher resolutions. The scene that draws to it only reads it with the texture barrier, not here.
+    const GLuint float_view = (stored_rawly && surface != scene_color_address) ? info->gl_float_view[0] : 0;
+    if (!is_whole || (stored_rawly && !float_view)) {
         // The scene is written to memory at its end, so a part of the surface it draws to has what was there at the start
         GLuint source = info->gl_texture[0];
         if (!is_whole && surface == scene_color_address && !scene_written_per_macroblock) {
@@ -514,12 +517,13 @@ GLuint GLSurfaceCache::retrieve_color_surface_as_texture(State &state, Address s
         return copy_color_region(state, *info, source, format, x, y, width, height, srgb);
     }
 
+    const GLuint sampled = float_view ? float_view : info->gl_texture[0];
     if (info->is_mipmap_dirty || info->mipmap_decode != srgb) {
-        prepare_mipmaps(state, info->gl_texture[0], format, srgb);
+        prepare_mipmaps(state, sampled, format, srgb);
         info->is_mipmap_dirty = false;
         info->mipmap_decode = srgb;
     }
-    return info->gl_texture[0];
+    return sampled;
 }
 
 void GLSurfaceCache::save_scene_start(GLColorSurfaceCacheInfo &info) {
@@ -577,6 +581,11 @@ void GLSurfaceCache::release_srgb_copies(const GLColorSurfaceCacheInfo &info) {
     srgb_copies.erase(info.gl_texture[0]);
     for (const auto &casted : info.casted_textures)
         srgb_copies.erase(casted->texture[0]);
+}
+
+GLuint GLSurfaceCache::float_view_of(const GLuint texture) const {
+    const auto view = raw_to_float_view.find(texture);
+    return (view != raw_to_float_view.end()) ? view->second : 0;
 }
 
 GLuint GLSurfaceCache::srgb_view_of(const GLuint texture) const {
@@ -1287,19 +1296,25 @@ bool GLSurfaceCache::create_color_image(const State &state, GLColorSurfaceCacheI
         data_type = color::get_raw_store_upload_data_type(info.surface.base_format());
     }
 
-    // raw surfaces keep the F16 bit patterns in an integer texture, blending goes through a float view of it
+    // the mips an upscaled surface is sampled with
+    const GLsizei max_levels = static_cast<GLsizei>(std::log2(std::max(info.width, info.height))) + 1;
+    const GLsizei mip_levels = (state.res_multiplier > 1.0f) ? static_cast<GLsizei>(std::ceil(std::log2(state.res_multiplier))) + 1 : 1;
+    const GLsizei levels = std::min(mip_levels, max_levels);
+
+    // raw surfaces keep the F16 bit patterns in an integer texture, blending and sampling go through a float view of it
     if (store_rawly && glTextureView) {
-        glTexStorage2D(GL_TEXTURE_2D, 1, internal_format, info.width, info.height);
+        glTexStorage2D(GL_TEXTURE_2D, levels, internal_format, info.width, info.height);
         if (info.gl_float_view.init(glGenTextures, glDeleteTextures)) {
-            glTextureView(info.gl_float_view[0], GL_TEXTURE_2D, texture, GL_RGBA16F, 0, 1, 0, 1);
+            glTextureView(info.gl_float_view[0], GL_TEXTURE_2D, texture, GL_RGBA16F, 0, levels, 0, 1);
             raw_to_float_view[texture] = info.gl_float_view[0];
+            glBindTexture(GL_TEXTURE_2D, info.gl_float_view[0]);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glBindTexture(GL_TEXTURE_2D, texture);
         }
     } else if (can_view_as_srgb(internal_format)) {
         // Gamma corrected draws and reads go through an sRGB view instead of respecifying the storage,
         // which AMD keeps sampling with the previous format
-        const GLsizei max_levels = static_cast<GLsizei>(std::log2(std::max(info.width, info.height))) + 1;
-        const GLsizei mip_levels = (state.res_multiplier > 1.0f) ? static_cast<GLsizei>(std::ceil(std::log2(state.res_multiplier))) + 1 : 1;
-        const GLsizei levels = std::min(mip_levels, max_levels);
         glTexStorage2D(GL_TEXTURE_2D, levels, GL_RGBA8, info.width, info.height);
         if (info.gl_srgb_view.init(glGenTextures, glDeleteTextures)) {
             glTextureView(info.gl_srgb_view[0], GL_TEXTURE_2D, texture, GL_SRGB8_ALPHA8, 0, levels, 0, 1);
