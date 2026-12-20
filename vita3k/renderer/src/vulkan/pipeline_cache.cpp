@@ -427,6 +427,12 @@ void PipelineCache::cleanup() {
                     state.device.destroy(pass);
                 render_passes[i][j][k].clear();
             }
+    for (int j = 0; j < 2; j++)
+        for (int k = 0; k < 2; k++) {
+            for (auto &[fmt, pass] : compressed_render_passes[j][k])
+                state.device.destroy(pass);
+            compressed_render_passes[j][k].clear();
+        }
 
     for (auto &[fmt, pass] : shader_interlock_pass)
         state.device.destroy(pass);
@@ -611,8 +617,10 @@ vk::RenderPass PipelineCache::retrieve_mask_render_pass() {
     return mask_render_pass;
 }
 
-vk::RenderPass PipelineCache::retrieve_render_pass(vk::Format format, bool force_load, bool force_store, bool is_color_transient, bool no_color) {
-    auto &render_passes_map = no_color ? shader_interlock_pass : render_passes[is_color_transient][force_load][force_store];
+vk::RenderPass PipelineCache::retrieve_render_pass(vk::Format format, bool force_load, bool force_store, bool is_color_transient, bool no_color, bool compressed) {
+    // only the color surfaces backed by memory are compressed
+    compressed = compressed && !no_color && !is_color_transient;
+    auto &render_passes_map = no_color ? shader_interlock_pass : (compressed ? compressed_render_passes[force_load][force_store] : render_passes[is_color_transient][force_load][force_store]);
 
     auto it = render_passes_map.find(format);
 
@@ -638,8 +646,12 @@ vk::RenderPass PipelineCache::retrieve_render_pass(vk::Format format, bool force
         if (support_coherent_framebuffer_fetch)
             subpass.flags = vk::SubpassDescriptionFlagBits::eRasterizationOrderAttachmentColorAccessEXT;
 
+        if (compressed)
+            color_ref.layout = vk::ImageLayout::eColorAttachmentOptimal;
         subpass.setColorAttachments(color_ref);
-        subpass.setInputAttachments(color_ref);
+        // programmable blending reads the attachment while drawing to it, which needs the general layout
+        if (!compressed)
+            subpass.setInputAttachments(color_ref);
     }
 
     vk::AttachmentDescription color_attachment{
@@ -650,6 +662,10 @@ vk::RenderPass PipelineCache::retrieve_render_pass(vk::Format format, bool force
         .initialLayout = is_color_transient ? vk::ImageLayout::eUndefined : vk::ImageLayout::eGeneral,
         .finalLayout = vk::ImageLayout::eGeneral
     };
+    if (compressed) {
+        color_attachment.initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+        color_attachment.finalLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    }
 
     vk::AttachmentLoadOp load_op = force_load ? vk::AttachmentLoadOp::eLoad : vk::AttachmentLoadOp::eClear;
     vk::AttachmentStoreOp store_op = force_store ? vk::AttachmentStoreOp::eStore : vk::AttachmentStoreOp::eDontCare;
@@ -664,7 +680,7 @@ vk::RenderPass PipelineCache::retrieve_render_pass(vk::Format format, bool force
         .finalLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal
     };
 
-    std::array<vk::SubpassDependency, 5> dependencies;
+    std::array<vk::SubpassDependency, 6> dependencies;
 
     // external dependency
     // we want the previous render pass to be done when we reach the fragment stage / stencil*depth testing
@@ -737,11 +753,25 @@ vk::RenderPass PipelineCache::retrieve_render_pass(vk::Format format, bool force
         .dstAccessMask = vk::AccessFlagBits::eVertexAttributeRead
     };
 
+    // what the draws write is sampled or copied after the render pass, which also moves a compressed surface back to its
+    // sampled layout
+    dependencies[5] = {
+        .srcSubpass = 0,
+        .dstSubpass = VK_SUBPASS_EXTERNAL,
+        .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+        .dstStageMask = vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eComputeShader | vk::PipelineStageFlagBits::eTransfer,
+        .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        .dstAccessMask = vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eTransferRead
+    };
+
     vk::RenderPassCreateInfo pass_info{};
     vk::AttachmentDescription attachments[] = { color_attachment, ds_attachment };
     pass_info.setAttachments(attachments);
     pass_info.setSubpasses(subpass);
     pass_info.setDependencies(dependencies);
+    if (!compressed)
+        // the general layout keeps the render passes as they were
+        pass_info.setDependencyCount(5);
     if (no_color) {
         // only add the ds attachment
         pass_info.pAttachments = &attachments[1];
@@ -1091,6 +1121,9 @@ vk::Pipeline PipelineCache::retrieve_pipeline(VKContext &context, SceGxmPrimitiv
         key ^= 0x7e46a312b5c098dfULL;
     if (context.shader_hints.mask_test)
         key ^= 0x3c6ef372fe94f82bULL;
+    // the render passes of the compressed surfaces have no input attachment
+    if (context.current_pass_compressed)
+        key ^= 0x5be0cd19137e2179ULL;
 
     // add the hash of the blending
     SceGxmFragmentProgram &fragment_program_gxm = *record.fragment_program.get(mem);

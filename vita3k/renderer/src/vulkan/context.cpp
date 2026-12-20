@@ -63,10 +63,17 @@ void VKState::store_surface(const SurfaceDesc &surface) {
     // the scenes that drew to it are submitted, so a command buffer of its own comes after them
     FrameObject &current = frame();
     const vk::CommandBuffer cmd_buffer = vkutil::create_single_time_command(device, current.render_pool);
-    if (surface.samples)
+    if (surface.samples) {
         surface_cache.start_samples_store(cmd_buffer, *store);
-    else
+    } else {
+        // but before the scene being recorded, which may move a surface out of the compressed layout
+        vkutil::Image *demoted = static_cast<VKContext *>(context)->demoted_image;
+        if (demoted)
+            demoted->layout = vkutil::ImageLayout::SampledImage;
         surface_cache.start_color_store(cmd_buffer, *store);
+        if (demoted)
+            demoted->layout = vkutil::ImageLayout::ColorAttachmentReadWrite;
+    }
     cmd_buffer.end();
 
     vk::Fence fence = device.createFence({});
@@ -175,6 +182,30 @@ void set_context(VKContext &context, MemState &mem, VKRenderTarget *rt, const Fe
     context.current_framebuffer_extent = framebuffer.extent;
     context.current_shader_interlock_framebuffer = framebuffer.shader_interlock;
     context.current_color_base_image = framebuffer.base_image;
+    context.standard_framebuffer = framebuffer.standard;
+
+    context.current_pass_compressed = color_surface_fin != nullptr && framebuffer.base_image->layout == vkutil::ImageLayout::SampledImage;
+    if (context.current_pass_compressed) {
+        // a draw can move the surface to the general layout in the middle of the scene, the render pass is restarted
+        // then: it must keep the depth-stencil
+        force_store = true;
+        context.current_render_pass = context.state.pipeline_cache.retrieve_render_pass(vk_format, force_load, force_store, false, false, true);
+        context.initial_render_pass = context.current_render_pass;
+        if (!framebuffer.compressed) {
+            const vk::ImageView attachments[] = { context.current_color_view, context.current_ds_view };
+            vk::FramebufferCreateInfo fb_info{
+                .renderPass = context.current_render_pass,
+                .width = framebuffer.extent.width,
+                .height = framebuffer.extent.height,
+                .layers = 1
+            };
+            fb_info.setAttachments(attachments);
+            framebuffer.compressed = state.device.createFramebuffer(fb_info);
+        }
+        context.current_framebuffer = framebuffer.compressed;
+    }
+    context.scene_force_load = force_load;
+    context.scene_force_store = force_store;
 
     // make sure we are not keeping any texture from the previous pass
     // (textures can be still bound even though they are not used)
@@ -324,7 +355,7 @@ void VKContext::start_render_pass(bool create_descriptor_set, bool maskupdate) {
         const uint16_t macroblock_bit = 1U << (last_macroblock_x + 4 * last_macroblock_y);
         is_first_scene_draw = (initialized_macroblocks & macroblock_bit) == 0;
         const bool first_macroblock = initialized_macroblocks == 0;
-        current_render_pass = first_macroblock ? initial_render_pass : state.pipeline_cache.retrieve_render_pass(current_color_format, true, true, !record.color_surface.data);
+        current_render_pass = first_macroblock ? initial_render_pass : state.pipeline_cache.retrieve_render_pass(current_color_format, true, true, !record.color_surface.data, false, current_pass_compressed);
         if (is_first_scene_draw && !first_macroblock)
             macroblock_clear = initial_depth_stencil_clear;
         initialized_macroblocks |= macroblock_bit;
@@ -464,6 +495,25 @@ void VKContext::refresh_scene_framebuffers() {
     current_shader_interlock_framebuffer = framebuffer.shader_interlock;
     current_color_base_image = framebuffer.base_image;
     current_framebuffer = framebuffer.standard;
+}
+
+void VKContext::demote_color_surface() {
+    if (!current_pass_compressed)
+        return;
+
+    // the surface is moved after what the scene drew so far, which the next command buffers come after
+    stop_recording(false);
+    start_recording();
+    scene_timestamp++;
+    current_color_base_image->transition_to(prerender_cmd, vkutil::ImageLayout::ColorAttachmentReadWrite);
+    demoted_image = current_color_base_image;
+
+    current_pass_compressed = false;
+    initial_render_pass = state.pipeline_cache.retrieve_render_pass(current_color_format, scene_force_load, scene_force_store, false);
+    // after the first draw the depth-stencil is loaded again
+    current_render_pass = is_first_scene_draw ? initial_render_pass : state.pipeline_cache.retrieve_render_pass(current_color_format, true, true, false);
+    current_framebuffer = standard_framebuffer;
+    refresh_pipeline = true;
 }
 
 void VKContext::stop_render_pass() {
@@ -670,6 +720,7 @@ void VKContext::stop_recording(bool submit, SurfaceStore *store) {
         state.general_queue.submit(submit_info, fence);
     }
     cmdbuffers_to_submit.clear();
+    demoted_image = nullptr;
     state.frame().rendered_fences.push_back(fence);
     // the ring buffers (info uniforms in every mode) release this work's data once the fence signals
     if (fence)
@@ -704,7 +755,7 @@ void VKContext::check_for_macroblock_change(bool is_draw) {
         // TODO: with the feedback loop extension we can do better
         ignore_macroblock = true;
         // in this case we must load and store the depth stencil each time
-        current_render_pass = state.pipeline_cache.retrieve_render_pass(current_color_format, true, true, !record.color_surface.data);
+        current_render_pass = state.pipeline_cache.retrieve_render_pass(current_color_format, true, true, !record.color_surface.data, false, current_pass_compressed);
     }
 
     // use the scissor to know in which macroblock we are

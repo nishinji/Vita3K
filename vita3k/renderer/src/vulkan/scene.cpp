@@ -611,6 +611,10 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
     if (masked_fetch)
         LOG_INFO_ONCE("Using late-tested framebuffer fetch for rejecting GXM masks; programmable blending is ordered per primitive when rasterization-order attachment access is unavailable");
 
+    // the render passes of a compressed surface cannot read it as an input attachment
+    if (uses_framebuffer_fetch && context.current_pass_compressed)
+        context.demote_color_surface();
+
     // the mask is only read by the draws testing it, and written by the mask updates
     const bool mask_test = context.state.features.use_mask_bit && context.render_target->mask_may_reject;
     if (context.shader_hints.mask_test != mask_test) {
@@ -649,9 +653,9 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
 
     // when we do multiple render pass for one scene (shader interlock or slow macroblock),
     // we need to always load the depth-stencil after the first draw
-    if (!maskupdate && context.is_first_scene_draw && (context.state.features.support_shader_interlock || context.state.features.use_mask_bit || context.ignore_macroblock)) {
+    if (!maskupdate && context.is_first_scene_draw && (context.state.features.support_shader_interlock || context.state.features.use_mask_bit || context.ignore_macroblock || context.current_pass_compressed)) {
         // update the render pass to load and store the depth and stencil
-        context.current_render_pass = context.state.pipeline_cache.retrieve_render_pass(context.current_color_format, true, true, !context.record.color_surface.data);
+        context.current_render_pass = context.state.pipeline_cache.retrieve_render_pass(context.current_color_format, true, true, !context.record.color_surface.data, false, context.current_pass_compressed);
         context.is_first_scene_draw = false;
     }
 

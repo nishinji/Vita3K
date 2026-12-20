@@ -57,6 +57,8 @@ struct Framebuffer {
     vk::Framebuffer standard;
     // framebuffer used with shader interlock
     vk::Framebuffer shader_interlock;
+    // framebuffer used with the render passes of a compressed color surface
+    vk::Framebuffer compressed;
     // base color image used by the framebuffer
     vkutil::Image *base_image;
     vk::Extent2D extent;
@@ -220,6 +222,10 @@ private:
 public:
     // up to 4x the surfaces have no mips, the shaders take the footprint of their native texels from level 0
     bool takes_level0_footprint(vk::Format format);
+    // the copies read a compressed surface in the transfer layout, this returns the layout they read it in. Without
+    // tracking, the layout the image keeps is left as it is (for a read from another thread)
+    vk::ImageLayout begin_surface_read(vk::CommandBuffer cmd_buffer, vkutil::Image &image, bool track = true);
+    void end_surface_read(vk::CommandBuffer cmd_buffer, vkutil::Image &image, vk::ImageLayout read_layout, bool track = true);
     // a draw of the current scene may write anywhere in this area of its color surface
     void note_draw_scissor(const vk::Rect2D &scissor) {
         written_x0 = std::min(written_x0, scissor.offset.x);
@@ -268,7 +274,7 @@ public:
 
     // Return the image along with the viewport to be displayed on the screen
     // Viewport should already have its fields width and height filled
-    vk::ImageView sourcing_color_surface_for_presentation(Ptr<const void> address, uint32_t pitch, Viewport &viewport);
+    vk::ImageView sourcing_color_surface_for_presentation(Ptr<const void> address, uint32_t pitch, Viewport &viewport, vk::ImageLayout &layout);
 
     // Dump an rgba8 frame with the given properties to the returned vector
     // if this function fails, the vector will be empty

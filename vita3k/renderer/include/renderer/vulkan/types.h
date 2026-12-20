@@ -323,6 +323,14 @@ struct VKContext : public renderer::Context {
     vk::Framebuffer current_framebuffer;
     vk::Extent2D current_framebuffer_extent;
     vk::Framebuffer current_shader_interlock_framebuffer = nullptr;
+    // the color surface of the scene rests compressed, see PipelineCache::retrieve_render_pass
+    bool current_pass_compressed = false;
+    // the surface that left the compressed layout in the scene not submitted yet
+    vkutil::Image *demoted_image = nullptr;
+    // what the scene uses once its surface leaves the compressed layout
+    vk::Framebuffer standard_framebuffer;
+    bool scene_force_load = false;
+    bool scene_force_store = false;
     // we need the format or image for some cases
     vkutil::Image *current_color_base_image;
     vk::Format current_color_format;
@@ -365,6 +373,8 @@ struct VKContext : public renderer::Context {
     void start_recording(bool first_in_scene = false);
     void start_render_pass(bool create_descriptor_set = true, bool maskupdate = false);
     void stop_render_pass();
+    // moves the color surface of the scene to the general layout for good, for the draws reading it while drawing to it
+    void demote_color_surface();
     void begin_visibility_query();
     void end_visibility_query();
     void resolve_visibility_queries();

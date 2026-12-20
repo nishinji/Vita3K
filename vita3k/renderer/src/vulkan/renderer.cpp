@@ -1273,7 +1273,7 @@ void VKState::render_frame(DisplayState &display, const GxmState &gxm, MemState 
 
         vk::ImageLayout layout = vk::ImageLayout::eGeneral;
         vk::ImageView surface_handle = surface_cache.sourcing_color_surface_for_presentation(
-            frame.base, frame.pitch, viewport);
+            frame.base, frame.pitch, viewport, layout);
 
         // the frame is uploaded through the staging buffer, a frame that doesn't fit in it is left black
         const bool fits_in_staging = static_cast<uint64_t>(frame.pitch) * static_cast<uint64_t>(frame.image_size.y) * 4 <= ScreenRenderer::STAGING_SIZE;
