@@ -363,8 +363,10 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
     }
     gl_state.spirv_amd_glsl_fallback = gl_state.features.spirv_shader && is_amd_driver();
 
-    // blending into the raw storage goes through a float view of it
-    gl_state.features.preserve_f16_nan_as_u16 = !gl_state.features.direct_fragcolor && glTextureView;
+    // F16F16F16F16 surfaces keep the bits of the NaNs games write to them in an integer storage, blending into it goes
+    // through a float view of it. Vulkan writes them as floats, and so do normal draws: on AMD the integer storage made
+    // the blends into it cost a tenth of the GPU time of a Project DIVA X frame at 4x more
+    gl_state.features.preserve_f16_nan_as_u16 = config.current_config.high_accuracy && !gl_state.features.direct_fragcolor && glTextureView;
 
     return gl_state.init();
 }

@@ -96,7 +96,9 @@ struct GLState : public renderer::State {
 #endif
 
     uint32_t get_features_mask() override {
-        return (surface_cache.support_unclamped_depth ? 1u : 0u) | (features.support_zero_to_one_depth ? 2u : 0u) | (features.use_f16_conversion ? 4u : 0u) | (features.emulate_vita_precision ? 8u : 0u);
+        return (surface_cache.support_unclamped_depth ? 1u : 0u) | (features.support_zero_to_one_depth ? 2u : 0u) | (features.use_f16_conversion ? 4u : 0u) | (features.emulate_vita_precision ? 8u : 0u)
+            // shaders reading the color of F16 surfaces read their integer storage, the bit is set without it so that the caches made with it keep their key
+            | (features.preserve_f16_nan_as_u16 ? 0u : 16u);
     }
 
     // Does the context have the texture unit the SPIR-V shaders read the mask from?
