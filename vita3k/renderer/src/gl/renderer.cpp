@@ -561,6 +561,7 @@ void set_context(GLState &state, GLContext &context, MemState &mem, const GLRend
     state.surface_cache.begin_scene(context.record.color_surface.data, macroblock_sync);
     context.self_sampling_indices.clear();
     context.self_sampling_mipmap_units = 0;
+    context.mipmapped_attachment = 0;
 
     glBindFramebuffer(GL_FRAMEBUFFER, context.current_framebuffer);
 
