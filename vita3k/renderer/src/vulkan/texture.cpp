@@ -92,6 +92,7 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
     const TextureSource source = context.state.surface_writes.find_source(context.state, texture);
     if (const auto color_format = gxm::get_color_format(base_format); source.color && color_format)
         lookup_result = context.state.surface_cache.retrieve_color_surface_as_texture(source.color, texture, *color_format, &texture_viewport, point_sampled);
+    const bool color_surface = lookup_result.has_value();
 
     bool is_depth_surface = false;
     if (!lookup_result.has_value() && (source.depth || source.stencil)) {
@@ -102,7 +103,10 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
 
     if (!is_vertex) {
         const uint32_t bit = 1U << index;
-        if (lookup_result.has_value() && lookup_result->has_mipmaps)
+        // the shaders take the footprint of the native texels of upscaled color surfaces, from their mips or from level 0
+        const bool footprint = lookup_result.has_value()
+            && (lookup_result->has_mipmaps || (color_surface && !point_sampled && context.state.surface_cache.takes_level0_footprint(lookup_result->format)));
+        if (footprint)
             context.curr_frag_ublock.base_block.surface_mask |= bit;
         else
             context.curr_frag_ublock.base_block.surface_mask &= ~bit;
