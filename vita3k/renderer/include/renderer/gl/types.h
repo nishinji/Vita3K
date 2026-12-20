@@ -322,6 +322,10 @@ struct GLContext : public renderer::Context {
     std::vector<size_t> self_sampling_indices;
     // fragment texture units that filter the self-sampled color attachment through its mips
     std::uint32_t self_sampling_mipmap_units = 0;
+    // the attachment texture whose mips were made in this scene, and the part drawn to since (x0, y0, x1, y1)
+    GLuint mipmapped_attachment = 0;
+    std::array<GLint, 4> mipmapped_attachment_drawn{};
+    bool mipmapped_attachment_dirty = false;
     // by gamma mode and U/V wrap modes of the texture
     std::map<std::tuple<bool, GLenum, GLenum>, GLuint> point_surface_samplers;
 

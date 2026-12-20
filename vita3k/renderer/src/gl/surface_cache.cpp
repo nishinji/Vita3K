@@ -830,6 +830,48 @@ void GLSurfaceCache::release_srgb_copies(const GLColorSurfaceCacheInfo &info) {
         srgb_copies.erase(casted->texture[0]);
 }
 
+void GLSurfaceCache::update_surface_mips_in(const GLuint texture, const std::array<GLint, 4> &part, const float res_multiplier) {
+    if (!mip_region_framebuffers[0] && !mip_region_framebuffers.init(glGenFramebuffers, glDeleteFramebuffers)) {
+        generate_surface_mipmaps(texture, res_multiplier);
+        return;
+    }
+
+    GLint read_fb = 0, draw_fb = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fb);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fb);
+    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    GLboolean mask[4];
+    glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, mip_region_framebuffers[0]);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, mip_region_framebuffers[1]);
+
+    GLint x0 = part[0], y0 = part[1], x1 = part[2], y1 = part[3];
+    const GLint levels = static_cast<GLint>(std::ceil(std::log2(res_multiplier)));
+    for (GLint level = 1; level <= levels; level++) {
+        GLint width = 0, height = 0;
+        glGetTextureLevelParameteriv(texture, level, GL_TEXTURE_WIDTH, &width);
+        glGetTextureLevelParameteriv(texture, level, GL_TEXTURE_HEIGHT, &height);
+        // the texels of the next level the part touches, each made from 2x2 texels like glGenerateMipmap
+        x0 = x0 / 2;
+        y0 = y0 / 2;
+        x1 = std::min((x1 + 1) / 2, width);
+        y1 = std::min((y1 + 1) / 2, height);
+        if (x0 >= x1 || y0 >= y1)
+            break;
+        glFramebufferTexture(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture, level - 1);
+        glFramebufferTexture(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture, level);
+        glBlitFramebuffer(x0 * 2, y0 * 2, x1 * 2, y1 * 2, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    }
+
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fb);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw_fb);
+    glColorMaski(0, mask[0], mask[1], mask[2], mask[3]);
+    if (scissor)
+        glEnable(GL_SCISSOR_TEST);
+}
+
 GLuint GLSurfaceCache::float_view_of(const GLuint texture) const {
     const auto view = raw_to_float_view.find(texture);
     return (view != raw_to_float_view.end()) ? view->second : 0;

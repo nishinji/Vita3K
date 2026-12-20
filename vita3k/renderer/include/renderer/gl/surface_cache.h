@@ -132,6 +132,9 @@ private:
     GLObjectArray<1> typeless_copy_buffer;
     std::size_t typeless_copy_buffer_size = 0;
 
+    // read and draw framebuffers that shrink a part of a level into the next one
+    GLObjectArray<2> mip_region_framebuffers;
+
     GLObjectArray<1> srgb_flush_pbo;
     std::size_t srgb_flush_pbo_size = 0;
     std::unordered_set<GLuint> pending_srgb_flush;
@@ -191,6 +194,8 @@ public:
     const GLDepthStencilSurfaceCacheInfo *find_samples(const SurfaceDesc &surface) const;
     // The float view of a surface stored rawly, which reads its F16 bits
     GLuint float_view_of(GLuint texture) const;
+    // remakes the mips of the part (x0, y0, x1, y1) of level 0 only, for mips generated before that part was drawn to
+    void update_surface_mips_in(GLuint texture, const std::array<GLint, 4> &part, float res_multiplier);
     void set_color_surface_srgb(Ptr<void> address, bool srgb);
     void flush_srgb_attachment(GLuint texture);
     // the texture unit samples this surface with gamma, or something else when surface is 0

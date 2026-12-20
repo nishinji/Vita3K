@@ -421,7 +421,20 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
             if (view && static_cast<GLuint>(sampled_texture) == view)
                 mipmapped = view;
         }
-        generate_surface_mipmaps(mipmapped, renderer.res_multiplier);
+        // the mips were made earlier in the scene: only the part the draws since touched changed. glGenerateMipmap
+        // remade the whole surface for each pass of a blur chain drawn in it (Project DIVA X)
+        if (mipmapped == context.mipmapped_attachment) {
+            if (context.mipmapped_attachment_dirty)
+                renderer.surface_cache.update_surface_mips_in(mipmapped, context.mipmapped_attachment_drawn, renderer.res_multiplier);
+        } else {
+            generate_surface_mipmaps(mipmapped, renderer.res_multiplier);
+            // an sRGB surface averages its mips decoded, which a blit does not
+            GLint internal_format = 0;
+            glGetTextureLevelParameteriv(mipmapped, 0, GL_TEXTURE_INTERNAL_FORMAT, &internal_format);
+            if (internal_format != GL_SRGB8_ALPHA8)
+                context.mipmapped_attachment = mipmapped;
+        }
+        context.mipmapped_attachment_dirty = false;
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(sampled_texture));
     }
 
@@ -486,6 +499,35 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
 
     if (visibility_query)
         glEndQuery(GL_SAMPLES_PASSED);
+
+    if (context.mipmapped_attachment) {
+        // the part of the attachment the draw may have changed: its viewport, cut by the scissor. Points and lines
+        // may be drawn past the viewport
+        constexpr GLint whole = 1 << 24;
+        std::array<GLint, 4> drawn = { 0, 0, whole, whole };
+        if (mode != GL_POINTS && mode != GL_LINES) {
+            GLfloat viewport[4];
+            glGetFloatv(GL_VIEWPORT, viewport);
+            drawn = { static_cast<GLint>(std::floor(viewport[0])), static_cast<GLint>(std::floor(viewport[1])),
+                static_cast<GLint>(std::ceil(viewport[0] + viewport[2])), static_cast<GLint>(std::ceil(viewport[1] + viewport[3])) };
+            if (glIsEnabled(GL_SCISSOR_TEST)) {
+                GLint scissor[4];
+                glGetIntegerv(GL_SCISSOR_BOX, scissor);
+                drawn = { std::max(drawn[0], scissor[0]), std::max(drawn[1], scissor[1]),
+                    std::min(drawn[2], scissor[0] + scissor[2]), std::min(drawn[3], scissor[1] + scissor[3]) };
+            }
+            drawn[0] = std::max(drawn[0], 0);
+            drawn[1] = std::max(drawn[1], 0);
+        }
+        if (drawn[0] < drawn[2] && drawn[1] < drawn[3]) {
+            auto &dirty = context.mipmapped_attachment_drawn;
+            if (!context.mipmapped_attachment_dirty)
+                dirty = drawn;
+            else
+                dirty = { std::min(dirty[0], drawn[0]), std::min(dirty[1], drawn[1]), std::max(dirty[2], drawn[2]), std::max(dirty[3], drawn[3]) };
+            context.mipmapped_attachment_dirty = true;
+        }
+    }
 
     restore_state();
 
