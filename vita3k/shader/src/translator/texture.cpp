@@ -72,7 +72,7 @@ static spv::Id get_uv_coeffs(spv::Builder &b, const spv::Id std_builtins, spv::I
 
 // Sample an upscaled surface with the footprint bilinear filtering has on the Vita:
 // blur passes minify or sample between texels to average them, which a higher resolution defeats
-static spv::Id sample_upscaled_surface(spv::Builder &b, const spv::Id std_builtins, const SpirvShaderParameters &params, spv::Id sampled_image, spv::Id coords, spv::Id is_filter) {
+static spv::Id sample_upscaled_surface(spv::Builder &b, const spv::Id std_builtins, const SpirvShaderParameters &params, const FeatureState &features, spv::Id sampled_image, spv::Id coords, spv::Id is_filter) {
     const spv::Id f32 = b.makeFloatType(32);
     const spv::Id v2f32 = b.makeVectorType(f32, 2);
     const spv::Id v2i32 = b.makeVectorType(b.makeIntType(32), 2);
@@ -89,10 +89,6 @@ static spv::Id sample_upscaled_surface(spv::Builder &b, const spv::Id std_builti
     };
     const spv::Id surface_lod = load_uniform(FRAG_UNIFORM_surface_lod);
 
-    spv::Id query_lod = b.createOp(spv::OpImageQueryLod, v2f32, { sampled_image, coords });
-    query_lod = b.createOp(spv::OpVectorExtractDynamic, f32, { query_lod, b.makeIntConstant(1) });
-    const spv::Id minification = b.createBuiltinCall(f32, std_builtins, GLSLstd450FClamp, { query_lod, zero, one });
-
     // where the Vita would have sampled: at the center of the native pixel
     const spv::Id frag_scale = load_uniform(FRAG_UNIFORM_res_multiplier);
     const spv::Id v2frag_scale = b.createCompositeConstruct(v2f32, { frag_scale, frag_scale });
@@ -101,13 +97,23 @@ static spv::Id sample_upscaled_surface(spv::Builder &b, const spv::Id std_builti
     spv::Id native_center = b.createBuiltinCall(v2f32, std_builtins, GLSLstd450Floor, { b.createBinOp(spv::OpFDiv, v2f32, frag_coord, v2frag_scale) });
     native_center = b.createBinOp(spv::OpFMul, v2f32, b.createBinOp(spv::OpFAdd, v2f32, native_center, v2half), v2frag_scale);
     const spv::Id offset = b.createBinOp(spv::OpFSub, v2f32, native_center, frag_coord);
-    spv::Id native_coords = b.createBuiltinCall(v2f32, std_builtins, GLSLstd450Fma, { b.createUnaryOp(spv::OpDPdx, v2f32, coords), b.createCompositeConstruct(v2f32, { b.createCompositeExtract(offset, f32, 0), b.createCompositeExtract(offset, f32, 0) }), coords });
-    native_coords = b.createBuiltinCall(v2f32, std_builtins, GLSLstd450Fma, { b.createUnaryOp(spv::OpDPdy, v2f32, coords), b.createCompositeConstruct(v2f32, { b.createCompositeExtract(offset, f32, 1), b.createCompositeExtract(offset, f32, 1) }), native_coords });
+    const spv::Id coords_dx = b.createUnaryOp(spv::OpDPdx, v2f32, coords);
+    const spv::Id coords_dy = b.createUnaryOp(spv::OpDPdy, v2f32, coords);
+    spv::Id native_coords = b.createBuiltinCall(v2f32, std_builtins, GLSLstd450Fma, { coords_dx, b.createCompositeConstruct(v2f32, { b.createCompositeExtract(offset, f32, 0), b.createCompositeExtract(offset, f32, 0) }), coords });
+    native_coords = b.createBuiltinCall(v2f32, std_builtins, GLSLstd450Fma, { coords_dy, b.createCompositeConstruct(v2f32, { b.createCompositeExtract(offset, f32, 1), b.createCompositeExtract(offset, f32, 1) }), native_coords });
 
     // 0 on a native texel center (no filtering), 1 on a corner (average of 4 texels)
     const spv::Id image_type = b.makeImageType(f32, spv::Dim2D, false, false, false, 1, spv::ImageFormatUnknown);
     const spv::Id image = b.createUnaryOp(spv::OpImage, image_type, sampled_image);
     const spv::Id size = b.createUnaryOp(spv::OpConvertSToF, v2f32, b.createOp(spv::OpImageQuerySizeLod, v2i32, { image, b.makeIntConstant(0) }));
+
+    // The LOD of the sample, from the derivatives of the coordinates in texels like the GPU does. Querying it costs a
+    // texture instruction, as much as a tap: a frame of Project DIVA X at 4x took 1.5 ms more for it on a Radeon Vega iGPU
+    const spv::Id texel_dx = b.createBinOp(spv::OpFMul, v2f32, coords_dx, size);
+    const spv::Id texel_dy = b.createBinOp(spv::OpFMul, v2f32, coords_dy, size);
+    const spv::Id rho_squared = b.createBuiltinCall(f32, std_builtins, GLSLstd450FMax, { b.createBinOp(spv::OpDot, f32, texel_dx, texel_dx), b.createBinOp(spv::OpDot, f32, texel_dy, texel_dy) });
+    const spv::Id query_lod = b.createBinOp(spv::OpFMul, f32, half, b.createBuiltinCall(f32, std_builtins, GLSLstd450Log2, { rho_squared }));
+    const spv::Id minification = b.createBuiltinCall(f32, std_builtins, GLSLstd450FClamp, { query_lod, zero, one });
     const spv::Id scale = b.createBuiltinCall(f32, std_builtins, GLSLstd450Exp2, { surface_lod });
     const spv::Id native_size = b.createBinOp(spv::OpFDiv, v2f32, size, b.createCompositeConstruct(v2f32, { scale, scale }));
     spv::Id phase = b.createBuiltinCall(v2f32, std_builtins, GLSLstd450Fma, { native_coords, native_size, b.createUnaryOp(spv::OpFNegate, v2f32, v2half) });
@@ -128,7 +134,9 @@ static spv::Id sample_upscaled_surface(spv::Builder &b, const spv::Id std_builti
 
     const spv::Id v4f32 = b.makeVectorType(f32, 4);
     const spv::Id result = b.createVariable(spv::NoPrecision, spv::StorageClassFunction, v4f32, "surface_footprint");
-    spv::Builder::If cond_builder(b.createBinOp(spv::OpFOrdGreaterThan, b.makeBoolType(), lod, zero), spv::SelectionControlMaskNone, b);
+    // a sample at the native texel center can come out a rounding error away from it: a footprint spread by
+    // a thousandth of a texel is taken as none, which saves the taps of the samples between equal resolutions
+    spv::Builder::If cond_builder(b.createBinOp(spv::OpFOrdGreaterThan, b.makeBoolType(), lod, b.makeFloatConstant(1.0f / 256.0f)), spv::SelectionControlMaskNone, b);
 
     // A single sample of the native sized mip level snaps to the native texel grid, which makes the blur
     // lag behind a smoothly moving light. 2x2 samples one level lower give the same width without it.
@@ -161,40 +169,53 @@ static spv::Id sample_upscaled_surface(spv::Builder &b, const spv::Id std_builti
     }),
         result);
     mips_builder.makeBeginElse();
-    // level 0 itself is sampled with the 2x2 taps
-    spv::Builder::If level_builder(b.createBinOp(spv::OpFOrdGreaterThan, b.makeBoolType(), level, zero), spv::SelectionControlMaskNone, b);
-    {
-        // The 2x2 taps spread by s, each made of 2x2 taps of level 0 spread by d, are 4x4 taps. A 3x3 grid of level 0
-        // taps spaced by a = sqrt(2 (s^2 + d^2)), weighted 1 2 1 on each axis, spreads as far with 9 taps: game blurs take
-        // many samples, each of which took 16 taps
-        const spv::Id level_spread = b.createBinOp(spv::OpFSub, f32, b.createBuiltinCall(f32, std_builtins, GLSLstd450Exp2, { level }), one);
-        const spv::Id spread_level0 = b.createBuiltinCall(f32, std_builtins, GLSLstd450Sqrt, { b.createBinOp(spv::OpFMul, f32, two,
-                                                                                                  b.createBuiltinCall(f32, std_builtins, GLSLstd450Fma, { spread, spread, b.createBinOp(spv::OpFMul, f32, level_spread, level_spread) })) });
-        const spv::Id grid_uv = b.createBinOp(spv::OpFDiv, v2f32, b.createCompositeConstruct(v2f32, { spread_level0, spread_level0 }), size);
-        const spv::Id gx = b.createCompositeExtract(grid_uv, f32, 0);
-        const spv::Id gy = b.createCompositeExtract(grid_uv, f32, 1);
-        const spv::Id ngx = b.createUnaryOp(spv::OpFNegate, f32, gx);
-        const spv::Id ngy = b.createUnaryOp(spv::OpFNegate, f32, gy);
-        const std::array<std::pair<spv::Id, float>, 3> axis_x = { std::pair{ ngx, 1.0f }, std::pair{ zero, 2.0f }, std::pair{ gx, 1.0f } };
-        const std::array<std::pair<spv::Id, float>, 3> axis_y = { std::pair{ ngy, 1.0f }, std::pair{ zero, 2.0f }, std::pair{ gy, 1.0f } };
-        spv::Id sum = spv::NoResult;
-        for (const auto &[oy, wy] : axis_y) {
-            for (const auto &[ox, wx] : axis_x) {
-                const spv::Id tap_coords = b.createBinOp(spv::OpFAdd, v2f32, coords, b.createCompositeConstruct(v2f32, { ox, oy }));
-                spv::Id tap = b.createOp(spv::OpImageSampleExplicitLod, v4f32, { sampled_image, tap_coords, spv::ImageOperandsLodMask, zero });
-                if (wx * wy != 1.0f)
-                    tap = b.createBinOp(spv::OpVectorTimesScalar, v4f32, tap, b.makeFloatConstant(wx * wy));
-                sum = (sum == spv::NoResult) ? tap : b.createBinOp(spv::OpFAdd, v4f32, sum, tap);
+    if (features.emulate_vita_precision) {
+        // level 0 itself is sampled with the 2x2 taps
+        spv::Builder::If level_builder(b.createBinOp(spv::OpFOrdGreaterThan, b.makeBoolType(), level, zero), spv::SelectionControlMaskNone, b);
+        {
+            // The 2x2 taps spread by s, each made of 2x2 taps of level 0 spread by d, are 4x4 taps. A 3x3 grid of level 0
+            // taps spaced by a = sqrt(2 (s^2 + d^2)), weighted 1 2 1 on each axis, spreads as far with 9 taps: game blurs take
+            // many samples, each of which took 16 taps
+            const spv::Id level_spread = b.createBinOp(spv::OpFSub, f32, b.createBuiltinCall(f32, std_builtins, GLSLstd450Exp2, { level }), one);
+            const spv::Id spread_level0 = b.createBuiltinCall(f32, std_builtins, GLSLstd450Sqrt, { b.createBinOp(spv::OpFMul, f32, two,
+                                                                                                      b.createBuiltinCall(f32, std_builtins, GLSLstd450Fma, { spread, spread, b.createBinOp(spv::OpFMul, f32, level_spread, level_spread) })) });
+            const spv::Id grid_uv = b.createBinOp(spv::OpFDiv, v2f32, b.createCompositeConstruct(v2f32, { spread_level0, spread_level0 }), size);
+            const spv::Id gx = b.createCompositeExtract(grid_uv, f32, 0);
+            const spv::Id gy = b.createCompositeExtract(grid_uv, f32, 1);
+            const spv::Id ngx = b.createUnaryOp(spv::OpFNegate, f32, gx);
+            const spv::Id ngy = b.createUnaryOp(spv::OpFNegate, f32, gy);
+            const std::array<std::pair<spv::Id, float>, 3> axis_x = { std::pair{ ngx, 1.0f }, std::pair{ zero, 2.0f }, std::pair{ gx, 1.0f } };
+            const std::array<std::pair<spv::Id, float>, 3> axis_y = { std::pair{ ngy, 1.0f }, std::pair{ zero, 2.0f }, std::pair{ gy, 1.0f } };
+            spv::Id sum = spv::NoResult;
+            for (const auto &[oy, wy] : axis_y) {
+                for (const auto &[ox, wx] : axis_x) {
+                    const spv::Id tap_coords = b.createBinOp(spv::OpFAdd, v2f32, coords, b.createCompositeConstruct(v2f32, { ox, oy }));
+                    spv::Id tap = b.createOp(spv::OpImageSampleExplicitLod, v4f32, { sampled_image, tap_coords, spv::ImageOperandsLodMask, zero });
+                    if (wx * wy != 1.0f)
+                        tap = b.createBinOp(spv::OpVectorTimesScalar, v4f32, tap, b.makeFloatConstant(wx * wy));
+                    sum = (sum == spv::NoResult) ? tap : b.createBinOp(spv::OpFAdd, v4f32, sum, tap);
+                }
             }
+            b.createStore(b.createBinOp(spv::OpVectorTimesScalar, v4f32, sum, b.makeFloatConstant(1.0f / 16.0f)), result);
         }
-        b.createStore(b.createBinOp(spv::OpVectorTimesScalar, v4f32, sum, b.makeFloatConstant(1.0f / 16.0f)), result);
+        level_builder.makeBeginElse();
+        b.createStore(sample_2x2(spread_x, spread_y, [&](spv::Id offset) {
+            return b.createOp(spv::OpImageSampleExplicitLod, v4f32, { sampled_image, b.createBinOp(spv::OpFAdd, v2f32, coords, offset), spv::ImageOperandsLodMask, zero });
+        }),
+            result);
+        level_builder.makeEndIf();
+    } else {
+        // Normal accuracy takes the 2x2 taps from level 0, spread by sqrt(s^2 + d^2) as far as the 3x3 grid. They miss
+        // some of the texels between them where a tap spans 2x2 native texels, and cost 4 taps instead of 9: the
+        // footprint took 8 ms of a Project DIVA X frame at 4x on a Radeon Vega iGPU
+        const spv::Id level_spread = b.createBinOp(spv::OpFSub, f32, b.createBuiltinCall(f32, std_builtins, GLSLstd450Exp2, { level }), one);
+        const spv::Id spread_level0 = b.createBuiltinCall(f32, std_builtins, GLSLstd450Sqrt, { b.createBuiltinCall(f32, std_builtins, GLSLstd450Fma, { spread, spread, b.createBinOp(spv::OpFMul, f32, level_spread, level_spread) }) });
+        const spv::Id taps_uv = b.createBinOp(spv::OpFDiv, v2f32, b.createCompositeConstruct(v2f32, { spread_level0, spread_level0 }), size);
+        b.createStore(sample_2x2(b.createCompositeExtract(taps_uv, f32, 0), b.createCompositeExtract(taps_uv, f32, 1), [&](spv::Id offset) {
+            return b.createOp(spv::OpImageSampleExplicitLod, v4f32, { sampled_image, b.createBinOp(spv::OpFAdd, v2f32, coords, offset), spv::ImageOperandsLodMask, zero });
+        }),
+            result);
     }
-    level_builder.makeBeginElse();
-    b.createStore(sample_2x2(spread_x, spread_y, [&](spv::Id offset) {
-        return b.createOp(spv::OpImageSampleExplicitLod, v4f32, { sampled_image, b.createBinOp(spv::OpFAdd, v2f32, coords, offset), spv::ImageOperandsLodMask, zero });
-    }),
-        result);
-    level_builder.makeEndIf();
     mips_builder.makeEndIf();
 
     cond_builder.makeBeginElse();
@@ -309,7 +330,7 @@ spv::Id shader::usse::USSETranslatorVisitor::do_fetch_texture(const spv::Id tex,
         if (!surface_filter_vars[texture_index])
             surface_filter_vars[texture_index] = m_b.createVariable(spv::NoPrecision, spv::StorageClassPrivate, m_b.makeBoolType(), fmt::format("surface_filter_{}", texture_index).c_str());
         const spv::Id is_filter = m_b.createLoad(surface_filter_vars[texture_index], spv::NoPrecision);
-        m_b.createStore(sample_upscaled_surface(m_b, std_builtins, m_spirv_params, tex, coord_xy, is_filter), result);
+        m_b.createStore(sample_upscaled_surface(m_b, std_builtins, m_spirv_params, m_features, tex, coord_xy, is_filter), result);
 
         cond_builder.makeBeginElse();
         m_b.createStore(m_b.createOp(op, type_f32_v[4], params), result);
