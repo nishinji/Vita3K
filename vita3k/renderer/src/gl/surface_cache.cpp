@@ -90,7 +90,9 @@ void GLSurfaceCache::cleanup() {
         copy.texture.cleanup();
         copy.width = 0;
         copy.height = 0;
+        copy.revision = 0;
     }
+    scene_depth_stencil_texture = 0;
 
     framebuffer_array.clear();
     raw_to_float_view.clear();
@@ -899,8 +901,9 @@ GLuint GLSurfaceCache::retrieve_ping_pong_color_surface_texture_handle(Ptr<void>
 }
 
 // The Vita keeps one depth sample per MSAA sample: twice as many rows, and twice as many columns with 4x MSAA,
-// so games sample the depth of a multisampled render target with these sizes. This renderer does not draw
-// multisampled render targets at a higher resolution, so stretch the depth to one texel per sample.
+// so games sample the depth of a multisampled render target with these sizes. This renderer keeps one depth per
+// pixel: a texture of the size divided by the samples holds every depth at the coordinates the game samples, as
+// with Vulkan. Only a texture that starts or ends within a pixel is stretched to one texel per sample.
 // A texture that starts at another sample than the first one needs a copy too.
 GLuint GLSurfaceCache::retrieve_depth_as_texture(const State &state, std::size_t unit, const TextureSource &source, std::int32_t width, std::int32_t height) {
     const auto found = std::ranges::find_if(depth_stencil_textures, [&](const GLDepthStencilSurfaceCacheInfo &info) { return info.surface.depth_data.address() == source.depth; });
@@ -913,14 +916,23 @@ GLuint GLSurfaceCache::retrieve_depth_as_texture(const State &state, std::size_t
         last_use_depth_stencil_surface_index.push_back(index);
     }
 
+    const SceGxmMultisampleMode multisample_mode = state.surface_writes.get_multisample_mode(source.depth, SamplesKind::Depth);
+    std::int32_t scale_x = (multisample_mode == SCE_GXM_MULTISAMPLE_4X) ? 2 : 1;
+    std::int32_t scale_y = (multisample_mode != SCE_GXM_MULTISAMPLE_NONE) ? 2 : 1;
+    std::int32_t column = static_cast<std::int32_t>(source.column);
+    std::int32_t row = static_cast<std::int32_t>(source.row);
+    if (width % scale_x == 0 && height % scale_y == 0 && column % scale_x == 0 && row % scale_y == 0) {
+        width /= scale_x;
+        height /= scale_y;
+        column /= scale_x;
+        row /= scale_y;
+        scale_x = scale_y = 1;
+    }
     width = std::max(static_cast<std::int32_t>(width * state.res_multiplier), 1);
     height = std::max(static_cast<std::int32_t>(height * state.res_multiplier), 1);
-    const SceGxmMultisampleMode multisample_mode = state.surface_writes.get_multisample_mode(source.depth, SamplesKind::Depth);
-    const std::int32_t scale_x = (multisample_mode == SCE_GXM_MULTISAMPLE_4X) ? 2 : 1;
-    const std::int32_t scale_y = (multisample_mode != SCE_GXM_MULTISAMPLE_NONE) ? 2 : 1;
     // The size of the image is rounded down, so its last samples can be past its end
-    const std::int32_t column = std::min(static_cast<std::int32_t>(source.column * state.res_multiplier), info.width * scale_x - 1);
-    const std::int32_t row = std::min(static_cast<std::int32_t>(source.row * state.res_multiplier), info.height * scale_y - 1);
+    column = std::min(static_cast<std::int32_t>(column * state.res_multiplier), info.width * scale_x - 1);
+    row = std::min(static_cast<std::int32_t>(row * state.res_multiplier), info.height * scale_y - 1);
     if (multisample_mode == SCE_GXM_MULTISAMPLE_NONE && info.width == width && info.height == height && column == 0 && row == 0)
         return info.gl_texture[0];
 
@@ -936,7 +948,16 @@ GLuint GLSurfaceCache::retrieve_depth_as_texture(const State &state, std::size_t
         copy.internal_format = info.internal_format;
         copy.width = width;
         copy.height = height;
+        copy.revision = 0;
     }
+
+    // nothing drew to the depth since the copy was made
+    if (copy.revision && copy.revision == info.revision && copy.column == column && copy.row == row)
+        return copy.texture[0];
+    copy.column = column;
+    copy.row = row;
+    // the next draws of the scene can still change its own depth
+    copy.revision = (info.gl_texture[0] == scene_depth_stencil_texture) ? 0 : info.revision;
 
     if (!depth_scale_framebuffers[0] && !depth_scale_framebuffers.init(glGenFramebuffers, glDeleteFramebuffers)) {
         LOG_ERROR("Failed to initialise depth scale framebuffers!");
@@ -1112,6 +1133,7 @@ GLuint GLSurfaceCache::retrieve_depth_stencil_texture_handle(State &state, MemSt
         }
 
         GLDepthStencilSurfaceCacheInfo &cached_info = depth_stencil_textures[found_index];
+        cached_info.revision = ++last_depth_revision;
         if (!is_stencil_only) {
             // The same depth can come with stencil at another address
             set_stencil_address(state, mem, cached_info, surface.stencil_data);
@@ -1198,6 +1220,7 @@ GLuint GLSurfaceCache::retrieve_depth_stencil_texture_handle(State &state, MemSt
     set_stencil_address(state, mem, depth_stencil_textures[found_index], surface.stencil_data);
     depth_stencil_textures[found_index].width = force_width;
     depth_stencil_textures[found_index].height = force_height;
+    depth_stencil_textures[found_index].revision = ++last_depth_revision;
 
     glBindTexture(GL_TEXTURE_2D, depth_stencil_textures[found_index].gl_texture[0]);
     depth_stencil_textures[found_index].internal_format = internal_format;
@@ -1244,6 +1267,7 @@ GLuint GLSurfaceCache::retrieve_framebuffer_handle(State &state, MemState &mem, 
     } else {
         ds_handle = target->attachments[1];
     }
+    scene_depth_stencil_texture = ds_handle;
 
     // gamma corrected draws are encoded by the hardware into the sRGB view, the rest writes the storage as it is
     GLuint attach_handle = color_handle;

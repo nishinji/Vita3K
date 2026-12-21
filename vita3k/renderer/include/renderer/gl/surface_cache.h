@@ -109,6 +109,8 @@ struct GLDepthStencilSurfaceCacheInfo : public GLSurfaceCacheInfo {
     GLObjectArray<1> gl_texture;
     std::int32_t width;
     std::int32_t height;
+    // changes with each scene that can draw to it, no two depth surfaces have the same
+    std::uint64_t revision = 0;
 };
 
 void generate_surface_mipmaps(GLuint texture, float res_multiplier);
@@ -153,8 +155,12 @@ private:
         GLenum internal_format = 0;
         GLint width = 0;
         GLint height = 0;
+        GLint column = 0;
+        GLint row = 0;
+        // of the depth it was made from, 0 when that could still change
+        std::uint64_t revision = 0;
     };
-    // What the texture units sample instead of a part of a depth surface or a multisampled one, with one texel per sample
+    // What the texture units sample instead of a part of a depth surface or a multisampled one
     std::array<DepthCopy, 2 * SCE_GXM_MAX_TEXTURE_UNITS> depth_copies;
 
     // read and draw framebuffers used to scale multisampled depth surfaces
@@ -163,6 +169,9 @@ private:
     const GLRenderTarget *target = nullptr;
     std::uint64_t scene_color_address = 0;
     bool scene_written_per_macroblock = false;
+    // depth stencil texture of the framebuffer last made current, which draws can change between two reads
+    GLuint scene_depth_stencil_texture = 0;
+    std::uint64_t last_depth_revision = 0;
 
     struct SrgbCopy {
         GLObjectArray<1> texture;
