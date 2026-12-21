@@ -30,9 +30,10 @@
 
 namespace renderer::gl {
 
-// Links programs on threads that have their own GL context, sharing nothing with the render
-// context. The programs are thrown away: the point is to fill the driver shader cache, so that
-// linking the same sources on the render thread afterwards is nearly free.
+// Links programs on a thread that has its own GL context, sharing nothing with the render
+// context. The render thread loads the binary of each program linked there, which is much
+// cheaper than linking it again: AMD still takes most of the time of a link to link the same
+// sources once they are in its shader cache. Where there is no binary, the render thread links them.
 // Some drivers (AMD) advertise GL_ARB_parallel_shader_compile but still link on the thread that
 // queries the result, and a shared context would serialize with the render context.
 class CompileWorker {
@@ -44,13 +45,20 @@ public:
         bool spirv;
     };
 
+    struct Done {
+        uint64_t id;
+        // the program linked by the worker, empty if the driver gave none
+        GLenum binary_format = 0;
+        std::vector<uint8_t> binary;
+    };
+
     // Must be called with the render context current. Returns null where this is not supported.
     static std::unique_ptr<CompileWorker> create();
     ~CompileWorker();
 
     void submit(Job job);
-    // Ids of the jobs done since the last call
-    std::vector<uint64_t> take_done();
+    // The jobs done since the last call
+    std::vector<Done> take_done();
 
 private:
     CompileWorker() = default;
@@ -59,7 +67,7 @@ private:
     std::mutex mutex;
     std::condition_variable cond;
     std::deque<Job> jobs;
-    std::vector<uint64_t> done;
+    std::vector<Done> done;
     std::vector<std::thread> threads;
     bool abort = false;
 };

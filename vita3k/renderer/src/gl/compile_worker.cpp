@@ -84,8 +84,9 @@ std::unique_ptr<CompileWorker> CompileWorker::create() {
     wc.lpszClassName = window_class;
     RegisterClassW(&wc);
 
-    // two threads are enough to keep up with a scene change, more only compete with the game
-    constexpr int thread_count = 2;
+    // AMD makes SwapBuffers on the render context wait for the links in progress in any context: a
+    // second thread barely shortens a scene change, but makes the frames that wait longer and more
+    constexpr int thread_count = 1;
     std::unique_ptr<CompileWorker> worker(new CompileWorker());
     for (int i = 0; i < thread_count; i++) {
         std::promise<bool> started;
@@ -142,18 +143,30 @@ void CompileWorker::run(void *context_info, std::promise<bool> started) {
         const GLuint frag = compile_shader(GL_FRAGMENT_SHADER, *job.frag, job.spirv);
         const GLuint vert = compile_shader(GL_VERTEX_SHADER, *job.vert, job.spirv);
         const GLuint program = glCreateProgram();
+        glProgramParameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
         glAttachShader(program, frag);
         glAttachShader(program, vert);
         glLinkProgram(program);
         // waits for the link, errors are reported when the render thread links it again
         GLint linked = GL_FALSE;
         glGetProgramiv(program, GL_LINK_STATUS, &linked);
+        Done result{ job.id };
+        if (linked == GL_TRUE) {
+            GLint length = 0;
+            glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &length);
+            if (length > 0) {
+                result.binary.resize(length);
+                GLsizei written = 0;
+                glGetProgramBinary(program, length, &written, &result.binary_format, result.binary.data());
+                result.binary.resize(written);
+            }
+        }
         glDeleteProgram(program);
         glDeleteShader(frag);
         glDeleteShader(vert);
 
         std::lock_guard<std::mutex> lock(mutex);
-        done.push_back(job.id);
+        done.push_back(std::move(result));
     }
 
     wglMakeCurrent(nullptr, nullptr);
@@ -180,7 +193,7 @@ void CompileWorker::submit(Job job) {
     cond.notify_one();
 }
 
-std::vector<uint64_t> CompileWorker::take_done() {
+std::vector<CompileWorker::Done> CompileWorker::take_done() {
     std::lock_guard<std::mutex> lock(mutex);
     return std::exchange(done, {});
 }
@@ -193,7 +206,7 @@ CompileWorker::~CompileWorker() = default;
 
 void CompileWorker::submit(Job job) {}
 
-std::vector<uint64_t> CompileWorker::take_done() {
+std::vector<CompileWorker::Done> CompileWorker::take_done() {
     return {};
 }
 

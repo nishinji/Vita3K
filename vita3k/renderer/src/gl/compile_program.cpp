@@ -252,13 +252,27 @@ static SharedGLObject get_or_compile_source(GLState &renderer, ShaderCache &cach
 
 void GLState::poll_pending_programs() {
     if (compile_worker && !worker_programs.empty()) {
-        for (const uint64_t id : compile_worker->take_done()) {
-            const auto it = worker_programs.find(id);
+        for (const CompileWorker::Done &done : compile_worker->take_done()) {
+            const auto it = worker_programs.find(done.id);
             if (it == worker_programs.end())
                 continue;
 
-            // The driver has it in its cache now, so this is cheap
             const WorkerProgram &job = it->second;
+            if (!done.binary.empty()) {
+                SharedGLObject program = std::make_shared<GLObject>();
+                if (program->init(glCreateProgram(), glDeleteProgram)) {
+                    glProgramBinary(program->get(), done.binary_format, done.binary.data(), static_cast<GLsizei>(done.binary.size()));
+                    GLint linked = GL_FALSE;
+                    glGetProgramiv(program->get(), GL_LINK_STATUS, &linked);
+                    if (linked == GL_TRUE) {
+                        program_cache[job.hashes] = { program, ProgramStatus::Ready };
+                        worker_programs.erase(it);
+                        continue;
+                    }
+                }
+            }
+
+            // No binary, or the driver refused it: link the sources, which are in the driver cache now
             const SharedGLObject frag = get_or_compile_source(*this, fragment_shader_cache, std::get<0>(job.hashes), GL_FRAGMENT_SHADER, *job.frag, job.spirv);
             const SharedGLObject vert = get_or_compile_source(*this, vertex_shader_cache, std::get<1>(job.hashes), GL_VERTEX_SHADER, *job.vert, job.spirv);
             if (!frag || !vert || !link_program_sync(program_cache, frag, vert, job.hashes)) {
