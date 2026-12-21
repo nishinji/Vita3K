@@ -106,10 +106,12 @@ struct GLDepthStencilSurfaceCacheInfo : public GLSurfaceCacheInfo {
     GLObjectArray<1> gl_texture;
     std::int32_t width;
     std::int32_t height;
-    // copy with one texel per sample, given to textures reading a multisampled depth
+    // copy given to textures reading the depth with another size, such as the one of a multisampled depth
     GLObjectArray<1> sample_texture;
     std::int32_t sample_texture_width = 0;
     std::int32_t sample_texture_height = 0;
+    // drawn to since the copy was made
+    bool sample_texture_stale = true;
 };
 
 void generate_surface_mipmaps(GLuint texture, float res_multiplier);
@@ -153,6 +155,8 @@ private:
 
     const GLRenderTarget *target = nullptr;
     std::uint64_t scene_color_address = 0;
+    // depth stencil texture of the framebuffer last made current, which draws can change between two reads
+    GLuint scene_depth_stencil_texture = 0;
 
     struct SrgbCopy {
         GLObjectArray<1> texture;

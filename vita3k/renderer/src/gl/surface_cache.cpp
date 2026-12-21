@@ -86,7 +86,9 @@ void GLSurfaceCache::cleanup() {
         ds.height = 0;
         ds.sample_texture_width = 0;
         ds.sample_texture_height = 0;
+        ds.sample_texture_stale = true;
     }
+    scene_depth_stencil_texture = 0;
 
     framebuffer_array.clear();
     raw_to_float_view.clear();
@@ -1147,12 +1149,16 @@ GLuint GLSurfaceCache::retrieve_ping_pong_color_surface_texture_handle(Ptr<void>
 }
 
 // The Vita keeps one depth sample per MSAA sample: twice as many rows, and twice as many columns with 4x MSAA,
-// so games sample the depth of a multisampled render target with these sizes. This renderer does not draw
-// multisampled render targets at a higher resolution, so stretch the depth to one texel per sample.
+// so games sample the depth of a multisampled render target with these sizes. This renderer keeps one depth per
+// pixel: a texture of the size divided by the samples holds every depth at the coordinates the game samples, as
+// with Vulkan. Stretching it to the size of the samples only repeated each depth, at 4 times the bandwidth.
 GLuint GLSurfaceCache::retrieve_depth_samples(GLDepthStencilSurfaceCacheInfo &info, SceGxmMultisampleMode multisample_mode, std::int32_t width, std::int32_t height) {
     const std::int32_t scale_x = (multisample_mode == SCE_GXM_MULTISAMPLE_4X) ? 2 : 1;
     const std::int32_t scale_y = (multisample_mode != SCE_GXM_MULTISAMPLE_NONE) ? 2 : 1;
+    width = std::max((width + scale_x - 1) / scale_x, 1);
+    height = std::max((height + scale_y - 1) / scale_y, 1);
 
+    bool up_to_date = !info.sample_texture_stale && (info.gl_texture[0] != scene_depth_stencil_texture);
     if (!info.sample_texture[0] || info.sample_texture_width != width || info.sample_texture_height != height) {
         info.sample_texture.cleanup();
         if (!info.sample_texture.init(glGenTextures, glDeleteTextures)) {
@@ -1163,7 +1169,12 @@ GLuint GLSurfaceCache::retrieve_depth_samples(GLDepthStencilSurfaceCacheInfo &in
         glTexImage2D(GL_TEXTURE_2D, 0, info.internal_format, width, height, 0, GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV, nullptr);
         info.sample_texture_width = width;
         info.sample_texture_height = height;
+        up_to_date = false;
     }
+
+    // nothing drew to the depth since the copy was made
+    if (up_to_date)
+        return info.sample_texture[0];
 
     if (!depth_scale_framebuffers[0] && !depth_scale_framebuffers.init(glGenFramebuffers, glDeleteFramebuffers)) {
         LOG_ERROR("Failed to initialise depth scale framebuffers!");
@@ -1184,17 +1195,13 @@ GLuint GLSurfaceCache::retrieve_depth_samples(GLDepthStencilSurfaceCacheInfo &in
     glDisable(GL_SCISSOR_TEST);
     glDepthMask(GL_TRUE);
 
-    if (width > info.width * scale_x || height > info.height * scale_y) {
+    if (width > info.width || height > info.height) {
         const GLfloat far_depth = 1.0f;
         glClearBufferfv(GL_DEPTH, 0, &far_depth);
     }
-    if (scale_x == 1 && scale_y == 1) {
-        const std::int32_t copy_w = std::min(info.width, width);
-        const std::int32_t copy_h = std::min(info.height, height);
-        glBlitFramebuffer(0, 0, copy_w, copy_h, 0, 0, copy_w, copy_h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-    } else {
-        glBlitFramebuffer(0, 0, info.width, info.height, 0, 0, info.width * scale_x, info.height * scale_y, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-    }
+    const std::int32_t copy_w = std::min(info.width, width);
+    const std::int32_t copy_h = std::min(info.height, height);
+    glBlitFramebuffer(0, 0, copy_w, copy_h, 0, 0, copy_w, copy_h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 
     glDepthMask(depth_mask);
     if (scissor_enabled)
@@ -1202,6 +1209,7 @@ GLuint GLSurfaceCache::retrieve_depth_samples(GLDepthStencilSurfaceCacheInfo &in
     glBindFramebuffer(GL_READ_FRAMEBUFFER, last_read_framebuffer);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, last_draw_framebuffer);
 
+    info.sample_texture_stale = false;
     return info.sample_texture[0];
 }
 
@@ -1352,6 +1360,7 @@ GLuint GLSurfaceCache::retrieve_depth_stencil_texture_handle(State &state, MemSt
 
         GLDepthStencilSurfaceCacheInfo &cached_info = depth_stencil_textures[found_index];
         if (!is_reading) {
+            cached_info.sample_texture_stale = true;
             if (!is_stencil_only) {
                 // The same depth can come with stencil at another address
                 set_stencil_address(state, mem, cached_info, surface.stencil_data);
@@ -1452,6 +1461,7 @@ GLuint GLSurfaceCache::retrieve_depth_stencil_texture_handle(State &state, MemSt
     set_stencil_address(state, mem, depth_stencil_textures[found_index], surface.stencil_data);
     depth_stencil_textures[found_index].width = force_width;
     depth_stencil_textures[found_index].height = force_height;
+    depth_stencil_textures[found_index].sample_texture_stale = true;
 
     glBindTexture(GL_TEXTURE_2D, depth_stencil_textures[found_index].gl_texture[0]);
     // A reused cache slot can retain a sample texture with the previous format.
@@ -1509,6 +1519,7 @@ GLuint GLSurfaceCache::retrieve_framebuffer_handle(State &state, MemState &mem, 
     } else {
         ds_handle = target->attachments[1];
     }
+    scene_depth_stencil_texture = ds_handle;
 
     // gamma corrected draws are encoded by the hardware into the sRGB view, the rest writes the storage as it is
     GLuint attach_handle = color_handle;
