@@ -1203,8 +1203,8 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_depth_stencil_as_tex
     width /= samples_x;
     height /= samples_y;
 
-    // the texture must be contained entirely in the surface
-    uint32_t surface_bytes = stride_samples * surface_height;
+    // the texture must be contained entirely in the surface, which is stored in whole tiles that games also sample
+    uint32_t surface_bytes = stride_samples * align(surface_height, SCE_GXM_TILE_SIZEY);
     // note: we don't support sampling the stencil from a D24S8 depth-stencil
     // so we can assume any stencil uses only 1 byte per sample
     if (kind == SamplesKind::Depth)
@@ -1220,6 +1220,9 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_depth_stencil_as_tex
     const uint32_t delta_samples = (address - surface_address) / bytes_per_sample;
     uint32_t delta_col_samples = delta_samples % stride_samples;
     uint32_t delta_row_samples = delta_samples / stride_samples;
+    if (delta_col_samples >= static_cast<uint32_t>(surface_width) || delta_row_samples >= static_cast<uint32_t>(surface_height))
+        // only the padding of the tiles
+        return std::nullopt;
 
     vk::ImageView ds_attachment = reinterpret_cast<VKContext *>(state.context)->current_ds_view;
     const bool reading_ds_attachment = cached_info.texture.view == ds_attachment;
@@ -1335,6 +1338,22 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_depth_stencil_as_tex
 
     read_only.depth_view.transition_to_discard(cmd_buffer, vkutil::ImageLayout::TransferDst, vkutil::ds_subresource_range);
 
+    const uint32_t copy_width = std::min(width, cached_info.texture.width - delta_col_samples);
+    const uint32_t copy_height = std::min(height, cached_info.texture.height - delta_row_samples);
+    if (copy_width < width || copy_height < height) {
+        // the padding of the tiles is never drawn to, it has the far depth
+        const vk::ClearDepthStencilValue far_depth{
+            .depth = 1.0,
+            .stencil = 0
+        };
+        cmd_buffer.clearDepthStencilImage(read_only.depth_view.image, vk::ImageLayout::eTransferDstOptimal, far_depth, vkutil::ds_subresource_range);
+        const vk::MemoryBarrier clear_barrier{
+            .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .dstAccessMask = vk::AccessFlagBits::eTransferWrite
+        };
+        cmd_buffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer, {}, clear_barrier, {}, {});
+    }
+
     cached_info.texture.transition_to(cmd_buffer, vkutil::ImageLayout::TransferSrc, vkutil::ds_subresource_range);
     vk::ImageSubresourceLayers layers = vkutil::color_subresource_layer;
     layers.aspectMask = vk::ImageAspectFlagBits::eDepth | vk::ImageAspectFlagBits::eStencil;
@@ -1343,7 +1362,7 @@ std::optional<TextureLookupResult> VKSurfaceCache::retrieve_depth_stencil_as_tex
         .srcOffset = { static_cast<int>(delta_col_samples), static_cast<int>(delta_row_samples), 0 },
         .dstSubresource = layers,
         .dstOffset = { 0, 0, 0 },
-        .extent = { std::min(width, cached_info.texture.width - delta_col_samples), std::min(height, cached_info.texture.height - delta_row_samples), 1U }
+        .extent = { copy_width, copy_height, 1U }
     };
     cmd_buffer.copyImage(cached_info.texture.image, vk::ImageLayout::eTransferSrcOptimal, read_only.depth_view.image, vk::ImageLayout::eTransferDstOptimal, image_copy);
 
