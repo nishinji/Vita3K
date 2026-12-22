@@ -1098,8 +1098,7 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
         if (uniform_buffer_count > 0)
             uniform_composition.push_back(buffer_addresses_type);
         if (uniform_texture_count > 0) {
-            uniform_composition.push_back(viewport_fields_type);
-            uniform_composition.push_back(viewport_fields_type);
+            uniform_composition.insert(uniform_composition.end(), 4, viewport_fields_type);
         }
 
         render_buf_type = b.makeStructType(uniform_composition, "GxmRenderVertBufferBlock");
@@ -1132,6 +1131,8 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
         if (uniform_texture_count > 0) {
             ADD_EXT_UNIFORM_MEMBER(viewport_ratio);
             ADD_EXT_UNIFORM_MEMBER(viewport_offset);
+            ADD_EXT_UNIFORM_MEMBER(viewport_min);
+            ADD_EXT_UNIFORM_MEMBER(viewport_max);
         }
 
 #undef ADD_EXT_UNIFORM_MEMBER
@@ -1148,8 +1149,7 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
         if (uniform_buffer_count > 0)
             uniform_composition.push_back(buffer_addresses_type);
         if (uniform_texture_count > 0) {
-            uniform_composition.push_back(viewport_fields_type);
-            uniform_composition.push_back(viewport_fields_type);
+            uniform_composition.insert(uniform_composition.end(), 4, viewport_fields_type);
         }
 
         render_buf_type = b.makeStructType(uniform_composition, "GxmRenderFragBufferBlock");
@@ -1187,6 +1187,8 @@ static SpirvShaderParameters create_parameters(spv::Builder &b, const SceGxmProg
         if (uniform_texture_count > 0) {
             ADD_EXT_UNIFORM_MEMBER(viewport_ratio);
             ADD_EXT_UNIFORM_MEMBER(viewport_offset);
+            ADD_EXT_UNIFORM_MEMBER(viewport_min);
+            ADD_EXT_UNIFORM_MEMBER(viewport_max);
         }
 
 #undef ADD_EXT_UNIFORM_MEMBER

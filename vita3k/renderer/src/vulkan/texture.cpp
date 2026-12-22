@@ -187,12 +187,28 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
     }
 
     if (context.state.features.use_texture_viewport) {
+        // The sampler wraps at the edges of the surface: a texture which is only a region of it, such as a tile of an atlas,
+        // must not take what is next to it. Half a native texel also keeps the filtering inside
+        const auto keep_inside = [](uint32_t addr_mode, float ratio, float offset, uint32_t size, float &min, float &max) {
+            const auto mode = static_cast<SceGxmTextureAddrMode>(addr_mode);
+            if ((mode == SCE_GXM_TEXTURE_ADDR_REPEAT) || (mode == SCE_GXM_TEXTURE_ADDR_MIRROR) || (mode == SCE_GXM_TEXTURE_ADDR_REPEAT_IGNORE_BORDER)
+                || (ratio >= 1.0f && offset == 0.0f))
+                return;
+            const float half_texel = 0.5f * ratio / static_cast<float>(size);
+            min = offset + half_texel;
+            max = offset + ratio - half_texel;
+        };
+        keep_inside(texture.uaddr_mode, texture_viewport.ratio.first, texture_viewport.offset.first, gxm::get_width(texture), texture_viewport.min.first, texture_viewport.max.first);
+        keep_inside(texture.vaddr_mode, texture_viewport.ratio.second, texture_viewport.offset.second, gxm::get_height(texture), texture_viewport.min.second, texture_viewport.max.second);
+
         if (is_vertex) {
             context.curr_vert_ublock.set_viewport_ratio(index - SCE_GXM_MAX_TEXTURE_UNITS, texture_viewport.ratio);
             context.curr_vert_ublock.set_viewport_offset(index - SCE_GXM_MAX_TEXTURE_UNITS, texture_viewport.offset);
+            context.curr_vert_ublock.set_viewport_bounds(index - SCE_GXM_MAX_TEXTURE_UNITS, texture_viewport.min, texture_viewport.max);
         } else {
             context.curr_frag_ublock.set_viewport_ratio(index, texture_viewport.ratio);
             context.curr_frag_ublock.set_viewport_offset(index, texture_viewport.offset);
+            context.curr_frag_ublock.set_viewport_bounds(index, texture_viewport.min, texture_viewport.max);
         }
     }
 }

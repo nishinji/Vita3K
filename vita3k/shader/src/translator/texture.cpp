@@ -177,8 +177,7 @@ static spv::Id sample_upscaled_surface(spv::Builder &b, const spv::Id std_builti
             // taps spaced by a = sqrt(2 (s^2 + d^2)), weighted 1 2 1 on each axis, spreads as far with 9 taps: game blurs take
             // many samples, each of which took 16 taps
             const spv::Id level_spread = b.createBinOp(spv::OpFSub, f32, b.createBuiltinCall(f32, std_builtins, GLSLstd450Exp2, { level }), one);
-            const spv::Id spread_level0 = b.createBuiltinCall(f32, std_builtins, GLSLstd450Sqrt, { b.createBinOp(spv::OpFMul, f32, two,
-                                                                                                      b.createBuiltinCall(f32, std_builtins, GLSLstd450Fma, { spread, spread, b.createBinOp(spv::OpFMul, f32, level_spread, level_spread) })) });
+            const spv::Id spread_level0 = b.createBuiltinCall(f32, std_builtins, GLSLstd450Sqrt, { b.createBinOp(spv::OpFMul, f32, two, b.createBuiltinCall(f32, std_builtins, GLSLstd450Fma, { spread, spread, b.createBinOp(spv::OpFMul, f32, level_spread, level_spread) })) });
             const spv::Id grid_uv = b.createBinOp(spv::OpFDiv, v2f32, b.createCompositeConstruct(v2f32, { spread_level0, spread_level0 }), size);
             const spv::Id gx = b.createCompositeExtract(grid_uv, f32, 0);
             const spv::Id gy = b.createCompositeExtract(grid_uv, f32, 1);
@@ -257,6 +256,12 @@ spv::Id shader::usse::USSETranslatorVisitor::do_fetch_texture(const spv::Id tex,
             // only keep the first two coordinates (x,y)
             coord_id = m_b.createOp(spv::OpVectorShuffle, type_f32_v[2], { { true, coord_id }, { true, coord_id }, { false, 0 }, { false, 1 } });
             coord_id = m_b.createBuiltinCall(m_b.getTypeId(coord_id), std_builtins, GLSLstd450Fma, { coord_id, viewport_ratio, viewport_offset });
+
+            // the sampler clamps to the edges of the surface, not to the ones of the region
+            const auto load_bound = [&](const int field) {
+                return m_b.createLoad(utils::create_access_chain(m_b, spv::StorageClassUniform, m_spirv_params.render_info_id, { m_b.makeIntConstant(field), m_b.makeIntConstant(texture_index) }), spv::NoPrecision);
+            };
+            coord_id = m_b.createBuiltinCall(m_b.getTypeId(coord_id), std_builtins, GLSLstd450FClamp, { coord_id, load_bound(m_spirv_params.viewport_min_id), load_bound(m_spirv_params.viewport_max_id) });
         } else {
             // extract the x,y and proj coordinate
             spv::Id coord_xy = m_b.createOp(spv::OpVectorShuffle, type_f32_v[2], { { true, coord_id }, { true, coord_id }, { false, 0 }, { false, 1 } });

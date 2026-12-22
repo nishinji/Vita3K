@@ -61,6 +61,9 @@ struct UniformBlockExtended {
     uintptr_t buffer_addresses[SCE_GXM_REAL_MAX_UNIFORM_BUFFER] = {};
     std::pair<float, float> viewport_ratio[SCE_GXM_MAX_TEXTURE_UNITS] = {};
     std::pair<float, float> viewport_offset[SCE_GXM_MAX_TEXTURE_UNITS] = {};
+    // the coordinates in the surface are kept between these
+    std::pair<float, float> viewport_min[SCE_GXM_MAX_TEXTURE_UNITS] = {};
+    std::pair<float, float> viewport_max[SCE_GXM_MAX_TEXTURE_UNITS] = {};
     bool changed = false;
     uint16_t buffer_count = 0;
     uint16_t texture_count = 0;
@@ -114,10 +117,26 @@ struct UniformBlockExtended {
         return get_viewport_ratio_offset(buffer_count, texture_count) + texture_count * sizeof(std::pair<float, float>);
     }
 
+    void set_viewport_bounds(int idx, const std::pair<float, float> &min, const std::pair<float, float> &max) {
+        if (viewport_min[idx] != min || viewport_max[idx] != max) {
+            changed = true;
+            viewport_min[idx] = min;
+            viewport_max[idx] = max;
+        }
+    }
+
+    static uint32_t get_viewport_min_offset(uint16_t buffer_count, uint16_t texture_count) {
+        return get_viewport_offset_offset(buffer_count, texture_count) + texture_count * sizeof(std::pair<float, float>);
+    }
+
+    static uint32_t get_viewport_max_offset(uint16_t buffer_count, uint16_t texture_count) {
+        return get_viewport_min_offset(buffer_count, texture_count) + texture_count * sizeof(std::pair<float, float>);
+    }
+
     static constexpr uint32_t get_size(const uint16_t buffer_count, const uint16_t texture_count) {
         uint32_t size = align(sizeof(T), 8);
         size += buffer_count * sizeof(uint64_t);
-        size += texture_count * 4 * sizeof(uint32_t);
+        size += texture_count * 4 * sizeof(std::pair<float, float>);
         return size;
     }
 
@@ -141,6 +160,10 @@ struct UniformBlockExtended {
         memcpy(buffer, viewport_ratio, texture_count * sizeof(viewport_ratio[0]));
         buffer += texture_count * sizeof(viewport_ratio[0]);
         memcpy(buffer, viewport_offset, texture_count * sizeof(viewport_offset[0]));
+        buffer += texture_count * sizeof(viewport_offset[0]);
+        memcpy(buffer, viewport_min, texture_count * sizeof(viewport_min[0]));
+        buffer += texture_count * sizeof(viewport_min[0]);
+        memcpy(buffer, viewport_max, texture_count * sizeof(viewport_max[0]));
 
         changed = false;
     }

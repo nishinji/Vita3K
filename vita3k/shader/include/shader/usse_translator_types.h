@@ -88,6 +88,8 @@ struct SpirvShaderParameters {
     int buffer_addresses_id;
     int viewport_ratio_id;
     int viewport_offset_id;
+    int viewport_min_id;
+    int viewport_max_id;
 
     // when using a thread, texture or literal buffer, if not -1, this fields contain the sa register
     // with the matching address, this assumes of course that this address is not copied somewhere

@@ -24,6 +24,7 @@
 #include <util/containers.h>
 #include <vkutil/objects.h>
 
+#include <limits>
 #include <optional>
 #include <set>
 
@@ -37,6 +38,9 @@ struct Viewport;
 struct TextureViewport {
     std::pair<float, float> ratio = { 1.0f, 1.0f };
     std::pair<float, float> offset = { 0.0f, 0.0f };
+    // what the coordinates are clamped to, for a texture which is only a region of the surface
+    std::pair<float, float> min = { std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest() };
+    std::pair<float, float> max = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
 };
 
 enum struct SurfaceTiling {
