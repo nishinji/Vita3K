@@ -85,6 +85,7 @@ void GLSurfaceCache::cleanup() {
         ds.flags = GLSurfaceCacheInfo::FLAG_FREE;
         ds.width = 0;
         ds.height = 0;
+        ds.padded_width = ds.padded_height = 0;
     }
     for (DepthCopy &copy : depth_copies) {
         copy.texture.cleanup();
@@ -900,6 +901,42 @@ GLuint GLSurfaceCache::retrieve_ping_pong_color_surface_texture_handle(Ptr<void>
     return info.gl_ping_pong_texture[0];
 }
 
+// The padding of the tiles is never drawn to, it keeps the far depth
+void GLSurfaceCache::clear_depth_padding(const GLDepthStencilSurfaceCacheInfo &info, const std::int32_t drawn_width, const std::int32_t drawn_height) {
+    if (!depth_scale_framebuffers[0] && !depth_scale_framebuffers.init(glGenFramebuffers, glDeleteFramebuffers)) {
+        LOG_ERROR("Failed to initialise depth scale framebuffers!");
+        return;
+    }
+
+    GLint last_draw_framebuffer = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &last_draw_framebuffer);
+    const GLboolean scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
+    GLint last_scissor[4];
+    glGetIntegerv(GL_SCISSOR_BOX, last_scissor);
+    GLboolean depth_mask = GL_TRUE;
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, depth_scale_framebuffers[1]);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, info.gl_texture[0], 0);
+    glEnable(GL_SCISSOR_TEST);
+    glDepthMask(GL_TRUE);
+    const GLfloat far_depth = 1.0f;
+    if (info.width > drawn_width) {
+        glScissor(drawn_width, 0, info.width - drawn_width, info.height);
+        glClearBufferfv(GL_DEPTH, 0, &far_depth);
+    }
+    if (info.height > drawn_height) {
+        glScissor(0, drawn_height, info.width, info.height - drawn_height);
+        glClearBufferfv(GL_DEPTH, 0, &far_depth);
+    }
+
+    glDepthMask(depth_mask);
+    glScissor(last_scissor[0], last_scissor[1], last_scissor[2], last_scissor[3]);
+    if (!scissor_enabled)
+        glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, last_draw_framebuffer);
+}
+
 // The Vita keeps one depth sample per MSAA sample: twice as many rows, and twice as many columns with 4x MSAA,
 // so games sample the depth of a multisampled render target with these sizes. This renderer keeps one depth per
 // pixel: a texture of the size divided by the samples holds every depth at the coordinates the game samples, as
@@ -933,8 +970,21 @@ GLuint GLSurfaceCache::retrieve_depth_as_texture(const State &state, std::size_t
     // The size of the image is rounded down, so its last samples can be past its end
     column = std::min(static_cast<std::int32_t>(column * state.res_multiplier), info.width * scale_x - 1);
     row = std::min(static_cast<std::int32_t>(row * state.res_multiplier), info.height * scale_y - 1);
-    if (multisample_mode == SCE_GXM_MULTISAMPLE_NONE && info.width == width && info.height == height && column == 0 && row == 0)
-        return info.gl_texture[0];
+    if (scale_x == 1 && scale_y == 1 && column == 0 && row == 0) {
+        // the draws of the scene can still change its own depth, a multisampled one takes a copy of it
+        if (info.width == width && info.height == height && (multisample_mode == SCE_GXM_MULTISAMPLE_NONE || info.gl_texture[0] != scene_depth_stencil_texture))
+            return info.gl_texture[0];
+
+        // Games read the depth with the size of its tiles, which are 32 pixels wide and high. With this size the depth can be
+        // read as it is, without a copy in each scene that reads it
+        const auto pads_tile = [&](std::int32_t size, std::int32_t drawn) {
+            return size >= drawn && size <= std::ceil(align(static_cast<std::int32_t>(std::ceil(drawn / state.res_multiplier)), 32) * state.res_multiplier);
+        };
+        if (pads_tile(width, info.width) && pads_tile(height, info.height)) {
+            info.padded_width = width;
+            info.padded_height = height;
+        }
+    }
 
     // The textures of a draw can read different parts, so each unit has its own copy
     DepthCopy &copy = depth_copies[unit];
@@ -1146,11 +1196,16 @@ GLuint GLSurfaceCache::retrieve_depth_stencil_texture_handle(State &state, MemSt
         // A stencil-only binding can keep either packed format. Reallocating it
         // would discard stencil loaded from an earlier depth/stencil binding.
         const GLenum new_format = is_stencil_only ? cached_info.internal_format : internal_format;
-        const GLsizei width = std::max(cached_info.width, force_width);
-        const GLsizei height = std::max(cached_info.height, force_height);
-        if (new_format != cached_info.internal_format || width != cached_info.width || height != cached_info.height) {
+        const std::int32_t drawn_width = std::max(cached_info.width, force_width);
+        const std::int32_t drawn_height = std::max(cached_info.height, force_height);
+        const GLsizei width = std::max(drawn_width, cached_info.padded_width);
+        const GLsizei height = std::max(drawn_height, cached_info.padded_height);
+        const bool format_changed = new_format != cached_info.internal_format;
+        // the padding alone must not drop the depth: textures would read it from memory from then on
+        const bool only_pads = !format_changed && drawn_width == cached_info.width && drawn_height == cached_info.height;
+        if (format_changed || width != cached_info.width || height != cached_info.height) {
             glBindTexture(GL_TEXTURE_2D, cached_info.gl_texture[0]);
-            if (surface.force_load) {
+            if (only_pads || surface.force_load) {
                 if (!respecify_depth_stencil_texture(new_format, cached_info.width, cached_info.height, width, height))
                     return 0;
             } else {
@@ -1162,6 +1217,8 @@ GLuint GLSurfaceCache::retrieve_depth_stencil_texture_handle(State &state, MemSt
             cached_info.internal_format = new_format;
             cached_info.width = width;
             cached_info.height = height;
+            if (width > drawn_width || height > drawn_height)
+                clear_depth_padding(cached_info, drawn_width, drawn_height);
         }
 
         return depth_stencil_textures[found_index].gl_texture[0];
@@ -1221,6 +1278,7 @@ GLuint GLSurfaceCache::retrieve_depth_stencil_texture_handle(State &state, MemSt
     depth_stencil_textures[found_index].width = force_width;
     depth_stencil_textures[found_index].height = force_height;
     depth_stencil_textures[found_index].revision = ++last_depth_revision;
+    depth_stencil_textures[found_index].padded_width = depth_stencil_textures[found_index].padded_height = 0;
 
     glBindTexture(GL_TEXTURE_2D, depth_stencil_textures[found_index].gl_texture[0]);
     depth_stencil_textures[found_index].internal_format = internal_format;
