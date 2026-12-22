@@ -274,6 +274,16 @@ bool create(std::unique_ptr<State> &state, const Config &config) {
         }
     }
 
+    if (gl_state.features.support_get_texture_sub_image) {
+        // glad only loads these with OpenGL 4.5, and a driver lists the extension in an older context too (the SDL
+        // frontend asks for a 4.4 one): calling them there is a jump to a null pointer
+        if (!glGetTextureSubImage)
+            glad_glGetTextureSubImage = reinterpret_cast<decltype(glad_glGetTextureSubImage)>(s_frame->get_proc_address("glGetTextureSubImage"));
+        if (!glGetTextureLevelParameteriv)
+            glad_glGetTextureLevelParameteriv = reinterpret_cast<decltype(glad_glGetTextureLevelParameteriv)>(s_frame->get_proc_address("glGetTextureLevelParameteriv"));
+        gl_state.features.support_get_texture_sub_image = glGetTextureSubImage && glGetTextureLevelParameteriv;
+    }
+
     if (gl_state.surface_cache.support_unclamped_depth) {
         gl_state.clear_depth_unclamped = reinterpret_cast<decltype(gl_state.clear_depth_unclamped)>(s_frame->get_proc_address("glClearDepthdNV"));
         gl_state.surface_cache.support_unclamped_depth = gl_state.clear_depth_unclamped != nullptr;
