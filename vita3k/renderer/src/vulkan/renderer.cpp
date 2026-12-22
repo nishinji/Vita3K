@@ -1392,6 +1392,7 @@ uint32_t VKState::get_features_mask() {
             bool host_guard_band : 1;
             bool vertex_snap : 1;
             bool corner_size : 1;
+            bool clamps_texture_viewport : 1;
         };
         uint32_t value;
     } features_mask;
@@ -1415,6 +1416,8 @@ uint32_t VKState::get_features_mask() {
     features_mask.vertex_snap = true;
     // and the size of the corners of TRIANGLE_POINT triangles
     features_mask.corner_size = true;
+    // the shaders cached before they clamped to the viewport expect another uniform block
+    features_mask.clamps_texture_viewport = features.use_texture_viewport;
 
     // always set: the shaders made before a negated 0 kept its sign have no such bit
     return features_mask.value | (1u << 31);
