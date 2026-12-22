@@ -130,6 +130,17 @@ void sync_texture(VKContext &context, MemState &mem, std::size_t index, SceGxmTe
         lookup_result = context.state.surface_cache.retrieve_depth_stencil_as_texture(texture, &texture_viewport);
     }
 
+    if (is_vertex && lookup_result.has_value()) {
+        // The render passes only make what they draw visible to the fragment shaders, before which the compressed surfaces
+        // also get back to the layout they are sampled in: the vertex shaders of the scene have to wait for both
+        const vk::MemoryBarrier vertex_barrier{
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite | vk::AccessFlagBits::eDepthStencilAttachmentWrite | vk::AccessFlagBits::eShaderWrite | vk::AccessFlagBits::eTransferWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead
+        };
+        context.prerender_cmd.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eLateFragmentTests | vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eTransfer,
+            vk::PipelineStageFlagBits::eVertexShader, {}, vertex_barrier, {}, {});
+    }
+
     if (!is_vertex) {
         const uint32_t bit = 1U << index;
         // the shaders take the footprint of the native texels of upscaled color surfaces, from their mips or from level 0
