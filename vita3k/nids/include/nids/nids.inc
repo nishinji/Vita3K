@@ -2063,6 +2063,10 @@ NID(_ZN4IPMI6Client7connectEPKvjPi, 0xA22C3E01)
 NID(_ZN4IPMI6Client7destroyEv, 0x101C93F8)
 NID(_ZN4IPMI6Client9tryGetMsgEjPvPmm, 0x60EFADE7)
 NID(_ZN4IPMI6ClientD1Ev, 0xA5AA193C)
+NID(_ZN4IPMI6Server12runEventLoopEPvj, 0x5E1F0002)
+NID(_ZN4IPMI6Server6Config24estimateServerMemorySizeEv, 0x391B02AA)
+NID(_ZN4IPMI6Server6createEPPS0_PKNS0_6ConfigEPvS6_, 0x2B646CEA)
+NID(_ZN4IPMI6Server7destroyEv, 0x5E1F0001)
 // Module "SceIncomingDialog"
 // Library "SceIncomingDialog"
 NID(sceIncomingDialogClose, 0x126BD15E)

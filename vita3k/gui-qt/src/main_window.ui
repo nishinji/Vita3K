@@ -29,6 +29,8 @@
     <addaction name="install_zip_action"/>
     <addaction name="install_license_action"/>
     <addaction name="separator"/>
+    <addaction name="boot_shell_action"/>
+    <addaction name="separator"/>
     <addaction name="exit_action"/>
    </widget>
    <widget class="QMenu" name="menuEmulation">
@@ -224,6 +226,11 @@
   <action name="install_license_action">
    <property name="text">
     <string>Install License (.rif / work.bin)</string>
+   </property>
+  </action>
+  <action name="boot_shell_action">
+   <property name="text">
+    <string>Boot PS Vita OS (VSH)</string>
    </property>
   </action>
   <action name="exit_action">

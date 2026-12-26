@@ -550,7 +550,9 @@ EXPORT(int, _sceAppMgrReceiveEventNum) {
 
 EXPORT(int, _sceAppMgrReceiveNotificationRequestForShell) {
     TRACY_FUNC(_sceAppMgrReceiveNotificationRequestForShell);
-    return UNIMPLEMENTED();
+    // With a success the system shell shows an empty notification
+    STUBBED("No queued notification requests");
+    return SCE_APPMGR_ERROR_NO_NOTIFICATION;
 }
 
 EXPORT(int, _sceAppMgrReceiveShellEvent) {

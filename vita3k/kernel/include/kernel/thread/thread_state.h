@@ -55,9 +55,15 @@ template <class T>
 struct HeldLink : MemberLink<&T::held_link> {};
 
 // Whether a game may create a thread with this priority, absolute or relative to the default one
-inline bool is_user_priority(int priority) {
-    return (priority >= SCE_KERNEL_HIGHEST_PRIORITY_USER && priority <= SCE_KERNEL_LOWEST_PRIORITY_USER)
+inline bool is_user_priority(int priority, bool is_system = false) {
+    const int lowest = is_system ? SCE_KERNEL_LOWEST_PRIORITY_USER_SYSTEM : SCE_KERNEL_LOWEST_PRIORITY_USER;
+    return (priority >= SCE_KERNEL_HIGHEST_PRIORITY_USER && priority <= lowest)
         || (priority >= SCE_KERNEL_HIGHEST_DEFAULT_PRIORITY && priority <= SCE_KERNEL_LOWEST_DEFAULT_PRIORITY);
+}
+
+// The cores a thread may run on. The threads of system software may also run on the system's own core.
+inline SceInt32 allowed_cpu_mask(bool is_system) {
+    return is_system ? SCE_KERNEL_CPU_MASK_USER_ALL | SCE_KERNEL_CPU_MASK_SYSTEM : SCE_KERNEL_CPU_MASK_USER_ALL;
 }
 
 // Values are what sceKernelGetThreadInfo reports

@@ -61,6 +61,8 @@ bool AppSessionController::begin_launch(const AppLaunchRequest &launch_request, 
         return false;
 
     active_launch_request = launch_request;
+    if (active_launch_request.app_path == SYSTEM_SHELL_APP_PATH && active_launch_request.self_path.empty())
+        active_launch_request.self_path = SYSTEM_SHELL_SELF_PATH;
     renderer_initialized = false;
     runtime_initialized = false;
     active_pause_reasons.store(0, std::memory_order_release);

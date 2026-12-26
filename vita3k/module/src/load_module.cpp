@@ -19,6 +19,7 @@
 
 #include <config/state.h>
 #include <emuenv/state.h>
+#include <io/state.h>
 #include <kernel/state.h>
 #include <util/vector_utils.h>
 
@@ -439,17 +440,56 @@ static constexpr auto auto_lle_modules = {
     SCE_SYSMODULE_JSON
 };
 
+// The modules the system shell needs as well, most of the others run HLE only for the calls games make
+static constexpr auto auto_lle_modules_shell = {
+    SCE_SYSMODULE_NET,
+    SCE_SYSMODULE_DBG,
+    SCE_SYSMODULE_SULPHA,
+    SCE_SYSMODULE_IME,
+    SCE_SYSMODULE_NP_BASIC,
+    SCE_SYSMODULE_NP,
+    SCE_SYSMODULE_PHOTO_EXPORT,
+    SCE_SYSMODULE_NP_COMMERCE2,
+    SCE_SYSMODULE_NP_UTILITY,
+    SCE_SYSMODULE_VOICE,
+    SCE_SYSMODULE_VOICEQOS,
+    SCE_SYSMODULE_NP_MATCHING2,
+    SCE_SYSMODULE_SCREEN_SHOT,
+    SCE_SYSMODULE_NP_SCORE_RANKING,
+    SCE_SYSMODULE_LIVEAREA,
+    SCE_SYSMODULE_NP_ACTIVITY,
+    SCE_SYSMODULE_NP_TROPHY,
+    SCE_SYSMODULE_NP_MESSAGE,
+    SCE_SYSMODULE_SHUTTER_SOUND,
+    SCE_SYSMODULE_CLIPBOARD,
+    SCE_SYSMODULE_NP_PARTY,
+    SCE_SYSMODULE_NP_TUS,
+    SCE_SYSMODULE_NP_SNS_FACEBOOK,
+    SCE_SYSMODULE_TELEPHONY_UTIL,
+    SCE_SYSMODULE_NP_SIGNALING,
+    SCE_SYSMODULE_TELEPORT_CLIENT,
+    SCE_SYSMODULE_NP_WEBAPI
+};
+
+// The system shell only runs with the automatic choice, whatever the user set for the games
+static ModulesMode modules_mode(const EmuEnvState &emuenv) {
+    return emuenv.io.is_system_shell() ? ModulesMode::AUTOMATIC : static_cast<ModulesMode>(emuenv.cfg.current_config.modules_mode);
+}
+
 bool is_lle_module(SceSysmoduleModuleId module_id, EmuEnvState &emuenv) {
+    if (emuenv.io.is_system_shell() && std::ranges::contains(auto_lle_modules_shell, module_id))
+        return true;
+
     const SysmoduleId &id = sysmodule_ids[module_id];
 
     // Do we know the module and its dependencies?
     if (!id.modules.empty()) {
-        if (emuenv.cfg.current_config.modules_mode != ModulesMode::MANUAL) {
+        if (modules_mode(emuenv) != ModulesMode::MANUAL) {
             if (std::ranges::contains(auto_lle_modules, module_id))
                 return true;
         }
 
-        if (emuenv.cfg.current_config.modules_mode != ModulesMode::AUTOMATIC) {
+        if (modules_mode(emuenv) != ModulesMode::AUTOMATIC) {
             for (const uint8_t index : id.modules) {
                 if (std::ranges::contains(emuenv.cfg.current_config.lle_modules, sysmodule_modules[index].name))
                     return true;
@@ -467,12 +507,31 @@ static constexpr auto auto_lle_module_names = {
     "libsmart", "libsceavplayer", "libSceJson"
 };
 
+static constexpr auto auto_lle_module_names_shell = {
+    "activity_db", "bXCe", "common_gui_dialog", "dbutil", "ini_file_processor", "libcdlg", "libcdlg_calendar_review",
+    "libcdlg_cameraimport", "libcdlg_checkout", "libcdlg_companion", "libcdlg_compat", "libcdlg_cross_controller",
+    "libcdlg_friendlist", "libcdlg_friendlist2", "libcdlg_game_custom_data", "libcdlg_game_custom_data_impl",
+    "libcdlg_ime", "libcdlg_invitation", "libcdlg_invitation_impl", "libcdlg_main", "libcdlg_msg", "libcdlg_near",
+    "libcdlg_netcheck", "libcdlg_np_message", "libcdlg_np_sns_fb", "libcdlg_np_trophy_setup", "libcdlg_npeula",
+    "libcdlg_npprofile2", "libcdlg_photoimport", "libcdlg_photoreview", "libcdlg_pocketstation", "libcdlg_remote_osk",
+    "libcdlg_savedata", "libcdlg_tw_login", "libcdlg_twitter", "libcdlg_videoimport", "libclipboard", "libdbg",
+    "libime", "libnet", "libnetctl", "libpaf", "libScePhotoExport", "libScePromoterUtil", "libSceScreenShot",
+    "libSceShutterSound", "libSceTelephonyUtil", "libSceTeleportClient", "libshellsvc", "libsulpha", "libvoice",
+    "libvoiceqos", "livearea_util", "np_activity", "np_activity_sdk", "np_basic", "np_commerce2", "np_common", "np_common_ps4",
+    "np_friend_privacylevel", "np_kdc", "np_manager", "np_matching2", "np_message", "np_message_contacts",
+    "np_message_dialog_impl", "np_message_padding", "np_party", "np_ranking", "np_signaling", "np_sns_facebook",
+    "np_trophy", "np_tus", "np_utility", "np_webapi", "sqlite"
+};
+
 bool is_lle_module(const std::string &module_name, EmuEnvState &emuenv) {
-    if (emuenv.cfg.current_config.modules_mode != ModulesMode::AUTOMATIC) {
+    if (emuenv.io.is_system_shell() && std::ranges::contains(auto_lle_module_names_shell, std::string_view(module_name)))
+        return true;
+
+    if (modules_mode(emuenv) != ModulesMode::AUTOMATIC) {
         if (std::ranges::contains(emuenv.cfg.current_config.lle_modules, module_name))
             return true;
     }
-    if (emuenv.cfg.current_config.modules_mode != ModulesMode::MANUAL) {
+    if (modules_mode(emuenv) != ModulesMode::MANUAL) {
         if (std::ranges::contains(auto_lle_module_names, std::string_view(module_name)))
             return true;
     }

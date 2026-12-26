@@ -339,6 +339,7 @@ void KernelState::deinit(MemState &mem) {
     process_param = nullptr;
     objects.any_uid_kind = false;
     client_vtable = Ptr<void>(0);
+    server_vtable = Ptr<void>(0);
     shellsvc_client = Ptr<Address>(0);
     libc_dso_handle_main = Ptr<void>(0);
 

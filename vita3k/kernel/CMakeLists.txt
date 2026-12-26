@@ -1,6 +1,7 @@
 set(SOURCE_LIST
 	include/kernel/state.h
 	include/kernel/types.h
+	include/kernel/thread/run_turns.h
 	include/kernel/thread/thread_state.h
 	include/kernel/thread/wait.h
 	include/kernel/sync_primitives.h
@@ -12,6 +13,7 @@ set(SOURCE_LIST
 	include/kernel/memory.h
 	include/kernel/multiple_events.h
 	src/kernel.cpp
+	src/run_turns.cpp
 	src/thread.cpp
 	src/debugger.cpp
 	src/load_self.cpp

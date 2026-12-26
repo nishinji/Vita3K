@@ -18,6 +18,7 @@
 #include "SceThreadmgr.h"
 #include <modules/module_parent.h>
 
+#include <io/state.h>
 #include <kernel/callback.h>
 #include <kernel/memory.h>
 #include <kernel/multiple_events.h>
@@ -365,12 +366,12 @@ EXPORT(SceUID, _sceKernelCreateMsgPipeWithLR, Ptr<const char> name, SceUInt32 ty
 }
 
 // The priority a thread priority argument stands for, the caller's for 0, or ILLEGAL_PRIORITY
-static int resolve_priority(int priority, const ThreadState &caller) {
+static int resolve_priority(const EmuEnvState &emuenv, int priority, const ThreadState &caller) {
     if (priority == SCE_KERNEL_CURRENT_THREAD_PRIORITY)
         priority = caller.get_priority();
     if (priority >= SCE_KERNEL_HIGHEST_DEFAULT_PRIORITY && priority <= SCE_KERNEL_LOWEST_DEFAULT_PRIORITY)
         priority = SCE_KERNEL_GAME_DEFAULT_PRIORITY_ACTUAL + (priority - SCE_KERNEL_DEFAULT_PRIORITY);
-    if (priority < SCE_KERNEL_HIGHEST_PRIORITY_USER || priority > SCE_KERNEL_LOWEST_PRIORITY_USER)
+    if (!is_user_priority(priority, emuenv.io.is_system_shell()))
         return SCE_KERNEL_ERROR_ILLEGAL_PRIORITY;
     return priority;
 }
@@ -388,7 +389,7 @@ EXPORT(int, _sceKernelCreateMutex, Ptr<const char> name, SceUInt attr, int init_
     const ThreadStateRef thread = emuenv.kernel.get_thread(thread_id);
     int ceiling = SCE_KERNEL_LOWEST_PRIORITY_KERNEL;
     if (attr & SCE_KERNEL_MUTEX_ATTR_CEILING) {
-        ceiling = resolve_priority(opt->ceilingPriority, *thread);
+        ceiling = resolve_priority(emuenv, opt->ceilingPriority, *thread);
         // A creator that takes the mutex at once can't have a base priority below its ceiling
         if (ceiling < 0 || (init_count > 0 && ceiling > thread->get_base_priority()))
             return RET_ERROR(SCE_KERNEL_ERROR_ILLEGAL_PRIORITY);
@@ -1905,7 +1906,7 @@ EXPORT(SceInt32, sceKernelChangeThreadCpuAffinityMask, SceUID thid, SceInt32 aff
     if (!thread)
         return RET_ERROR(SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID);
 
-    if (affinity_mask & ~SCE_KERNEL_CPU_MASK_USER_ALL)
+    if (affinity_mask & ~allowed_cpu_mask(emuenv.io.is_system_shell()))
         return RET_ERROR(SCE_KERNEL_ERROR_ILLEGAL_CPU_AFFINITY_MASK);
 
     return thread->change_affinity_mask(affinity_mask);
@@ -1916,7 +1917,7 @@ EXPORT(SceInt32, sceKernelChangeThreadPriority2, SceUID thid, SceInt32 priority)
     const ThreadStateRef thread = emuenv.kernel.get_thread(thid ? thid : thread_id);
     if (!thread)
         return RET_ERROR(SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID);
-    const int resolved = resolve_priority(priority, *emuenv.kernel.get_thread(thread_id));
+    const int resolved = resolve_priority(emuenv, priority, *emuenv.kernel.get_thread(thread_id));
     if (resolved < 0)
         return RET_ERROR(SCE_KERNEL_ERROR_ILLEGAL_PRIORITY);
     return thread->change_base_priority(resolved);
@@ -2076,6 +2077,8 @@ static SceInt32 check_thread_options(const SceKernelThreadOptParam &opt) {
 
 // The attributes sceKernelCreateThread takes
 constexpr SceUInt32 THREAD_CREATE_ATTRS = SCE_KERNEL_ATTR_TH_PRIO | SCE_KERNEL_THREAD_ATTR_NOUSE_VFP | SCE_KERNEL_THREAD_ATTR_VM | SCE_KERNEL_THREAD_ATTR_USER;
+// The system shell creates threads with it, what it does is not known
+constexpr SceUInt32 THREAD_CREATE_ATTR_UNK_02000000 = 0x02000000U;
 
 EXPORT(int, sceKernelCreateThreadForUser, Ptr<const char> name, SceKernelThreadEntry entry, int init_priority, Ptr<const SceKernelCreateThread_opt> args) {
     TRACY_FUNC(sceKernelCreateThreadForUser, name, entry, init_priority, args);
@@ -2105,16 +2108,17 @@ EXPORT(int, sceKernelCreateThreadForUser, Ptr<const char> name, SceKernelThreadE
     // the priority and the stack
     if (emuenv.kernel.get_thread(thread_id)->in_event_handler())
         return RET_ERROR(SCE_KERNEL_ERROR_ILLEGAL_CONTEXT);
-    if (options.cpu_affinity_mask & ~SCE_KERNEL_CPU_MASK_USER_ALL)
+    if (options.cpu_affinity_mask & ~allowed_cpu_mask(emuenv.io.is_system_shell()))
         return RET_ERROR(SCE_KERNEL_ERROR_ILLEGAL_CPU_AFFINITY_MASK);
     if (!is_executable_range(*emuenv.kernel.obj_store.get<SysmemState>(), entry.address(), sizeof(uint32_t)))
         return RET_ERROR(SCE_KERNEL_ERROR_ILLEGAL_ADDR);
-    if (init_priority != SCE_KERNEL_CURRENT_THREAD_PRIORITY && !is_user_priority(init_priority))
+    if (init_priority != SCE_KERNEL_CURRENT_THREAD_PRIORITY && !is_user_priority(init_priority, emuenv.io.is_system_shell()))
         return RET_ERROR(SCE_KERNEL_ERROR_ILLEGAL_PRIORITY);
     const SceSize stack_size = static_cast<SceSize>(options.stack_size);
     if (stack_size == 0 || stack_size > SCE_KERNEL_THREAD_STACK_SIZE_MAX)
         return RET_ERROR(SCE_KERNEL_ERROR_ILLEGAL_STACK_SIZE);
-    if (options.attr & ~THREAD_CREATE_ATTRS)
+    const SceUInt32 allowed_attrs = emuenv.io.is_system_shell() ? THREAD_CREATE_ATTRS | THREAD_CREATE_ATTR_UNK_02000000 : THREAD_CREATE_ATTRS;
+    if (options.attr & ~allowed_attrs)
         return RET_ERROR(SCE_KERNEL_ERROR_ILLEGAL_ATTR);
     if (const SceInt32 error = check_thread_options(opt))
         return RET_ERROR(error);

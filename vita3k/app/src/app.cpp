@@ -23,6 +23,7 @@
 #include <emuenv/state.h>
 #include <io/functions.h>
 #include <io/state.h>
+#include <io/vfs.h>
 #include <packages/license.h>
 #include <packages/sfo.h>
 #include <renderer/functions.h>
@@ -275,7 +276,7 @@ void prepare_game_launch_overlay(EmuEnvState &emuenv) {
     renderer.precompile_progress = 0;
     renderer.precompile_requested = false;
 
-    const auto bg_path = emuenv.vita_fs_path / "ux0/app" / emuenv.io.app_path / "sce_sys/pic0.png";
+    const auto bg_path = vfs::get_app_dir(emuenv.vita_fs_path, emuenv.io.app_path) / "sce_sys/pic0.png";
     if (fs::exists(bg_path))
         renderer.precompile_bg_path = fs_utils::path_to_utf8(bg_path);
 

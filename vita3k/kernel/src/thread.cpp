@@ -38,8 +38,8 @@
 
 // The priority a thread created with priority runs at. The default range stands for the game's own.
 static int created_priority(int priority) {
-    if (priority > SCE_KERNEL_LOWEST_PRIORITY_USER) {
-        assert(SCE_KERNEL_HIGHEST_DEFAULT_PRIORITY <= priority && priority <= SCE_KERNEL_LOWEST_DEFAULT_PRIORITY);
+    if (priority >= SCE_KERNEL_HIGHEST_DEFAULT_PRIORITY) {
+        assert(priority <= SCE_KERNEL_LOWEST_DEFAULT_PRIORITY);
         return priority - SCE_KERNEL_DEFAULT_PRIORITY + SCE_KERNEL_GAME_DEFAULT_PRIORITY_ACTUAL;
     }
     return priority;
@@ -108,11 +108,13 @@ void ThreadState::begin_wait(WaitTarget target, Waitable *object, Deadline deadl
         kernel.timers.arm(*this, deadline);
     vfp_area.save(cpu->get_context());
     update_status(ThreadStatus::waiting);
+    kernel.run_turns.give(id);
 }
 
 void ThreadState::make_ready() {
     wait_state.target = {};
     update_status(ThreadStatus::ready);
+    kernel.run_turns.ready(id, priority);
 }
 
 void ThreadState::switch_in() {
@@ -240,6 +242,7 @@ int ThreadState::start(SceSize arglen, const Ptr<void> argp) {
         ctx.place_call(mem, guest_entry->address(), cpu->return_pc, { arglen, data_addr });
     cpu->set_context(ctx);
     update_status(ThreadStatus::running);
+    kernel.run_turns.ready(id, priority);
     return SCE_KERNEL_OK;
 }
 
@@ -333,6 +336,7 @@ void ThreadState::run_loop() {
             request_ending(Ending::exit);
         }
     } while (finish_run(lock));
+    kernel.run_turns.give(id);
 }
 
 bool ThreadState::finish_run(std::unique_lock<std::mutex> &lock) {
@@ -411,6 +415,8 @@ std::optional<uint32_t> ThreadState::run_guest(std::unique_lock<std::mutex> &loc
     while (true) {
         // Park until the thread runs: dormant between starts, or busy elsewhere for a call that
         // another host thread makes
+        if (status != ThreadStatus::running)
+            kernel.run_turns.give(id);
         cv.wait(lock, [&] { return status == ThreadStatus::running || exiting(); });
         if (exiting())
             return std::nullopt;
@@ -425,9 +431,12 @@ std::optional<uint32_t> ThreadState::run_guest(std::unique_lock<std::mutex> &loc
         if (exiting())
             return std::nullopt;
         const bool step = step_requested;
+        const int run_priority = priority;
 
         lock.unlock();
+        kernel.run_turns.take(id, run_priority);
         const GuestExit exit = cpu->run(step ? CPUState::RunMode::single_step : CPUState::RunMode::run);
+        kernel.run_turns.enter_call(id);
         if (step) {
             lock.lock();
             // A stop request made before the step ends it before its instruction, so the step goes
@@ -470,6 +479,8 @@ std::optional<uint32_t> ThreadState::run_guest(std::unique_lock<std::mutex> &loc
 }
 
 std::optional<uint32_t> ThreadState::run_host(std::unique_lock<std::mutex> &lock) {
+    if (status != ThreadStatus::running)
+        kernel.run_turns.give(id);
     cv.wait(lock, [&] { return status == ThreadStatus::running || exiting(); });
     if (exiting())
         return std::nullopt;
@@ -565,6 +576,9 @@ std::expected<uint32_t, int> ThreadState::start_and_wait(SceSize args, const Ptr
     // A refused start leaves the thread dormant
     if (const int error = start(args, argp))
         return std::unexpected(error);
+    // A guest thread that waits here lets this one run
+    if (const CPUState *const caller = get_current_cpu_state())
+        kernel.run_turns.give(caller->thread_id);
     std::unique_lock<std::mutex> lock(thread_mutex);
     cv.wait(lock, [&] { return status == ThreadStatus::dormant || status == ThreadStatus::deleted; });
     return returned_value;
@@ -656,6 +670,7 @@ void ThreadState::stop_for_holds(std::unique_lock<std::mutex> &lock) {
     if (in_call)
         vfp_area.save(cpu->get_context());
     parked = true;
+    kernel.run_turns.give(id);
     cv.notify_all();
     // The holds can change while the thread waits
     cv.wait(lock, [&] { return !held(); });
@@ -983,6 +998,7 @@ void ThreadState::set_priority(int new_priority) {
     priority = new_priority;
     if (tls)
         tls_slot(TLS_CURRENT_PRIORITY) = new_priority;
+    kernel.run_turns.change_priority(id, new_priority);
 }
 
 Ptr<Ptr<void>> ThreadState::tls_key_addr(int key) const {

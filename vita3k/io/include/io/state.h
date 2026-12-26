@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <io/VitaIoDevice.h>
 #include <io/filesystem.h>
 #include <io/types.h>
 #include <io/util.h>
@@ -113,8 +114,12 @@ using TtyFiles = std::map<SceUID, TtyType>;
 using StdFiles = std::map<SceUID, std::shared_ptr<FileStats>>;
 using DirEntries = std::map<SceUID, std::shared_ptr<DirStats>>;
 
+// The system shell, the app that draws the home screen
+inline constexpr const char *SYSTEM_SHELL_TITLE_ID = "NPXS19999";
+
 struct IOState {
     struct DevicePaths {
+        VitaIoDevice app0_device = VitaIoDevice::ux0;
         std::string app0;
         std::string savedata0;
         std::string addcont0;
@@ -125,6 +130,7 @@ struct IOState {
     std::string content_id;
     std::string savedata;
     std::string title_id;
+    bool is_system_shell() const { return title_id == SYSTEM_SHELL_TITLE_ID; }
     std::string app_path;
 
     std::string user_id;

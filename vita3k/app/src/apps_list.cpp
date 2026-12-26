@@ -20,7 +20,9 @@
 #include <config/state.h>
 #include <emuenv/state.h>
 #include <io/state.h>
+#include <io/vfs.h>
 #include <packages/sfo.h>
+#include <regmgr/functions.h>
 #include <util/fs.h>
 #include <util/log.h>
 #include <util/string_utils.h>
@@ -778,7 +780,51 @@ std::map<std::string, AppTime> get_user_app_times(const EmuEnvState &emuenv) {
     return result;
 }
 
+bool is_system_shell_installed(const EmuEnvState &emuenv) {
+    std::error_code error;
+    return fs::is_regular_file(vfs::get_app_dir(emuenv.vita_fs_path, SYSTEM_SHELL_APP_PATH) / SYSTEM_SHELL_SELF_PATH, error);
+}
+
+void init_registry(EmuEnvState &emuenv) {
+    // The system shell may have run before this app
+    if (!emuenv.io.is_system_shell()) {
+        emuenv.regmgr.reg_template.clear();
+        return;
+    }
+
+    regmgr::init_regmgr(emuenv.regmgr, emuenv.vita_fs_path);
+    // The shell takes these from the registry, use the ones the user chose in the emulator
+    const std::string system = "/CONFIG/SYSTEM";
+    const std::string date = "/CONFIG/DATE";
+    regmgr::set_int_value(emuenv.regmgr, system, "language", emuenv.cfg.sys_lang);
+    regmgr::set_int_value(emuenv.regmgr, system, "button_assign", emuenv.cfg.sys_button);
+    regmgr::set_int_value(emuenv.regmgr, date, "date_format", emuenv.cfg.sys_date_format);
+    regmgr::set_int_value(emuenv.regmgr, date, "time_format", emuenv.cfg.sys_time_format);
+    // Until this is set, the shell starts the initial setup, which is another process
+    regmgr::set_int_value(emuenv.regmgr, system, "initialize", 1);
+}
+
 bool set_app_info(EmuEnvState &emuenv, const std::string &app_path) {
+    // The system shell is a part of the firmware, it has no param.sfo and isn't in the apps list
+    if (app_path == SYSTEM_SHELL_APP_PATH) {
+        if (!is_system_shell_installed(emuenv)) {
+            LOG_ERROR("The system shell is not installed.");
+            return false;
+        }
+
+        emuenv.io.app_path = app_path;
+        emuenv.io.title_id = SYSTEM_SHELL_TITLE_ID;
+        emuenv.io.addcont = emuenv.io.title_id;
+        emuenv.io.content_id.clear();
+        emuenv.io.savedata = emuenv.io.title_id;
+        emuenv.current_app_title = "PlayStation Vita OS";
+        emuenv.app_info.app_version = "1.00";
+        emuenv.app_info.app_category = "gda";
+        emuenv.app_info.app_short_title = emuenv.current_app_title;
+
+        return true;
+    }
+
     const auto &state = emuenv.app.apps_list;
     std::lock_guard<std::mutex> lock(state.mutex);
 

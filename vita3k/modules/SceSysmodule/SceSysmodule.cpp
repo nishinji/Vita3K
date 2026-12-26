@@ -17,6 +17,7 @@
 
 #include <module/module.h>
 
+#include <io/state.h>
 #include <kernel/state.h>
 #include <module/load_module.h>
 #include <modules/module_parent.h>
@@ -165,7 +166,7 @@ std::string to_debug_str<SceSysmoduleInternalModuleId>(const MemState &mem, SceS
 }
 
 static bool is_module_enabled(EmuEnvState &emuenv, SceSysmoduleModuleId module_id) {
-    if (emuenv.cfg.current_config.modules_mode == ModulesMode::MANUAL)
+    if (!emuenv.io.is_system_shell() && emuenv.cfg.current_config.modules_mode == ModulesMode::MANUAL)
         return !emuenv.cfg.current_config.lle_modules.empty() && is_lle_module(module_id, emuenv);
     else
         return is_lle_module(module_id, emuenv);

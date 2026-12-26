@@ -110,6 +110,7 @@ private slots:
     void on_install_pkg_triggered();
     void on_install_zip_triggered();
     void on_install_license_triggered();
+    void on_boot_shell_triggered();
 
     void on_install_finished();
 

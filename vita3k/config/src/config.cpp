@@ -508,6 +508,9 @@ ExitCode init_config(Config &cfg, int argc, char **argv, const Root &root_paths,
     for (const auto &[option, app_id] : installed_app_options) {
         if (!app_id->has_value())
             continue;
+        // The system shell is a part of the firmware, its launch checks that it is installed
+        if (option == run_app_option && *app_id == "vs0:vsh/shell")
+            continue;
         if (const auto error = transform_installed_app_id(**app_id, installed_apps_path); !error.empty()) {
             std::cout << "CLI parsing error: " << option->get_name() << ": " << error << "\n";
             return InitConfigFailed;

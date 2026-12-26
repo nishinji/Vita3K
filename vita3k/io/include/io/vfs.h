@@ -27,6 +27,8 @@ namespace vfs {
 using FileBuffer = std::vector<SceUInt8>;
 
 bool read_file(VitaIoDevice device, FileBuffer &buf, const fs::path &vita_fs_path, const fs::path &vfs_file_path);
+// The host folder of an app: app_path is a folder of ux0:app, or a full path on another device such as vs0:vsh/shell
+fs::path get_app_dir(const fs::path &vita_fs_path, const std::string &app_path);
 bool read_app_file(FileBuffer &buf, const fs::path &vita_fs_path, const std::string &app_path, const fs::path &vfs_file_path);
 SceSize get_directory_used_size(const VitaIoDevice device, const std::string &vfs_path, const fs::path &vita_fs_path);
 } // namespace vfs

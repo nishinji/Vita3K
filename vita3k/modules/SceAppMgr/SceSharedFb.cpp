@@ -20,6 +20,7 @@
 
 #include <gxm/types.h>
 
+#include <kernel/memory.h>
 #include <kernel/state.h>
 
 #include <util/tracy.h>
@@ -51,36 +52,31 @@ typedef struct SceSharedFbInfo { // size is 0x58
     int unk_54;
 } SceSharedFbInfo;
 
-struct SharedFbState {
-    SceSharedFbInfo info;
+struct SceSharedFbCreateParam { // size is 0x18
+    SceSize memsize;
+    SceUInt32 unk_04;
+    SceUInt32 unk_08[4];
 };
+
+struct SharedFbState {
+    // The framebuffer of an app that draws into the one of the system shell
+    SceSharedFbInfo info;
+    // The framebuffer the system shell created. Only one app runs at a time, so nothing else opens it.
+    MemBlockRef shell_block;
+};
+
+constexpr SceInt32 SCE_SHAREDFB_ERROR_NO_PORT = static_cast<SceInt32>(0x80200002);
+constexpr SceInt32 SCE_SHAREDFB_ERROR_NOT_REGISTERED = static_cast<SceInt32>(0x80200004);
+constexpr SceInt32 SCE_SHAREDFB_ERROR_INVALID_STATE = static_cast<SceInt32>(0x80200006);
+constexpr SceInt32 SCE_SHAREDFB_ERROR_INVALID_PARAMETER = static_cast<SceInt32>(0x80200007);
 
 LIBRARY_INIT(SceSharedFb) {
     emuenv.kernel.obj_store.create<SharedFbState>();
 }
 
-DECL_EXPORT(int, sceSharedFbCreate, int smth);
-
 EXPORT(int, _sceSharedFbOpen, int smth) {
     TRACY_FUNC(_sceSharedFbOpen, smth);
-    STUBBED("sceSharedFbCreate");
-    return CALL_EXPORT(sceSharedFbCreate, smth);
-}
-
-EXPORT(int, sceSharedFbBegin, int id, SceSharedFbInfo *info) {
-    TRACY_FUNC(sceSharedFbBegin, id, info);
-    SharedFbState *state = emuenv.kernel.obj_store.get<SharedFbState>();
-    state->info.curbuf = 1;
-    *info = state->info;
-    return 0;
-}
-
-EXPORT(int, sceSharedFbClose) {
-    return UNIMPLEMENTED();
-}
-
-EXPORT(int, sceSharedFbCreate, int smth) {
-    TRACY_FUNC(sceSharedFbCreate, smth);
+    STUBBED("Gives the app a framebuffer of its own");
     SharedFbState *state = emuenv.kernel.obj_store.get<SharedFbState>();
     if (state->info.memsize == 0) {
         // enough memory for 2 956x544 buffers
@@ -100,8 +96,45 @@ EXPORT(int, sceSharedFbCreate, int smth) {
     return 1;
 }
 
-EXPORT(int, sceSharedFbDelete) {
+EXPORT(int, sceSharedFbBegin, int id, SceSharedFbInfo *info) {
+    TRACY_FUNC(sceSharedFbBegin, id, info);
+    SharedFbState *state = emuenv.kernel.obj_store.get<SharedFbState>();
+    state->info.curbuf = 1;
+    *info = state->info;
+    return 0;
+}
+
+EXPORT(int, sceSharedFbClose) {
     return UNIMPLEMENTED();
+}
+
+EXPORT(SceUID, sceSharedFbCreate, SceInt32 index, const SceSharedFbCreateParam *param) {
+    TRACY_FUNC(sceSharedFbCreate, index, param);
+    if (index < 0 || !param || !param->memsize)
+        return RET_ERROR(SCE_SHAREDFB_ERROR_INVALID_PARAMETER);
+    SharedFbState *state = emuenv.kernel.obj_store.get<SharedFbState>();
+    if (state->shell_block)
+        return RET_ERROR(SCE_SHAREDFB_ERROR_NO_PORT);
+    // The GPU draws into it, so it has to be a memory block
+    auto &sysmem = *emuenv.kernel.obj_store.get<SysmemState>();
+    const auto block = alloc_block(emuenv.mem, sysmem, "SceSharedFb", *find_type_info(SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW), param->memsize, {});
+    if (!block)
+        return RET_ERROR(block.error());
+    if (const SceInt32 error = open_block(emuenv.kernel, sysmem, *block)) {
+        free_block(emuenv.mem, sysmem, *block);
+        return RET_ERROR(error);
+    }
+    state->shell_block = *block;
+    return (*block)->uid;
+}
+
+EXPORT(int, sceSharedFbDelete, SceUID id) {
+    TRACY_FUNC(sceSharedFbDelete, id);
+    SharedFbState *state = emuenv.kernel.obj_store.get<SharedFbState>();
+    if (!state->shell_block || state->shell_block->uid != id)
+        return RET_ERROR(SCE_SHAREDFB_ERROR_NOT_REGISTERED);
+    state->shell_block = nullptr;
+    return free_block_by_uid(emuenv.kernel, emuenv.mem, *emuenv.kernel.obj_store.get<SysmemState>(), id, thread_id);
 }
 
 EXPORT(int, sceSharedFbEnd) {
@@ -120,28 +153,44 @@ EXPORT(int, sceSharedFbEnd) {
 }
 
 EXPORT(int, sceSharedFbGetInfo, int id, SceSharedFbInfo *info) {
-    TRACY_FUNC(sceSharedFbGetInfo);
+    TRACY_FUNC(sceSharedFbGetInfo, id, info);
     SharedFbState *state = emuenv.kernel.obj_store.get<SharedFbState>();
+    if (state->shell_block && state->shell_block->uid == id) {
+        *info = { .base1 = Ptr<void>(state->shell_block->vbase), .memsize = static_cast<int>(state->shell_block->size) };
+        return 0;
+    }
     *info = state->info;
     return 0;
 }
 
-EXPORT(int, sceSharedFbGetRenderingInfo) {
-    return UNIMPLEMENTED();
+EXPORT(int, sceSharedFbGetRenderingInfo, SceUID pid) {
+    TRACY_FUNC(sceSharedFbGetRenderingInfo, pid);
+    return SCE_SHAREDFB_ERROR_NOT_REGISTERED;
 }
 
 EXPORT(int, sceSharedFbGetShellRenderPort) {
-    return UNIMPLEMENTED();
+    TRACY_FUNC(sceSharedFbGetShellRenderPort);
+    return 0;
 }
 
 EXPORT(int, sceSharedFbUpdateProcess) {
-    return UNIMPLEMENTED();
+    TRACY_FUNC(sceSharedFbUpdateProcess);
+    // No app draws into the framebuffer of the shell
+    return SCE_SHAREDFB_ERROR_INVALID_STATE;
 }
 
-EXPORT(int, sceSharedFbUpdateProcessBegin) {
-    return UNIMPLEMENTED();
+EXPORT(int, sceSharedFbUpdateProcessBegin, SceUID id, Ptr<const void> info, SceUInt32 *process_count) {
+    TRACY_FUNC(sceSharedFbUpdateProcessBegin, id, info, process_count);
+    if (!info || !process_count)
+        return RET_ERROR(SCE_SHAREDFB_ERROR_INVALID_PARAMETER);
+    SharedFbState *state = emuenv.kernel.obj_store.get<SharedFbState>();
+    if (!state->shell_block || state->shell_block->uid != id)
+        return RET_ERROR(SCE_SHAREDFB_ERROR_NOT_REGISTERED);
+    *process_count = 0;
+    return 0;
 }
 
 EXPORT(int, sceSharedFbUpdateProcessEnd) {
-    return UNIMPLEMENTED();
+    TRACY_FUNC(sceSharedFbUpdateProcessEnd);
+    return 0;
 }

@@ -29,6 +29,8 @@
 #include <util/tracy.h>
 TRACY_MODULE_NAME(SceAppMgrUser);
 
+DECL_EXPORT(int, sceKernelGetProcessId);
+
 struct SceAppMgrSaveDataDataDelete {
     int size;
     unsigned int slotId;
@@ -408,9 +410,19 @@ EXPORT(int, sceAppMgrGetStatusById) {
     return UNIMPLEMENTED();
 }
 
-EXPORT(int, sceAppMgrGetStatusByName) {
-    TRACY_FUNC(sceAppMgrGetStatusByName);
-    return UNIMPLEMENTED();
+EXPORT(int, sceAppMgrGetStatusByName, const char *name, SceAppMgrAppStatus *status) {
+    TRACY_FUNC(sceAppMgrGetStatusByName, name, status);
+    if (!status)
+        return RET_ERROR(SCE_APPMGR_ERROR_NULL_POINTER);
+    // Only one app runs at a time
+    if (name && emuenv.io.title_id != name)
+        return SCE_APPMGR_ERROR_APP_NOT_FOUND;
+    *status = {};
+    strncpy(status->app_name, emuenv.io.title_id.c_str(), sizeof(status->app_name) - 1);
+    status->pid = CALL_EXPORT(sceKernelGetProcessId);
+    status->activated = 1;
+    status->process_run_requested = 1;
+    return 0;
 }
 
 EXPORT(int, sceAppMgrGetSystemDataFilePlayReady) {
@@ -481,9 +493,11 @@ EXPORT(int, sceAppMgrLaunchAppByNameForShell) {
     return UNIMPLEMENTED();
 }
 
-EXPORT(int, sceAppMgrLaunchAppByPath4) {
-    TRACY_FUNC(sceAppMgrLaunchAppByPath4);
-    return UNIMPLEMENTED();
+EXPORT(int, sceAppMgrLaunchAppByPath4, const char *path, const char *title_id, SceUInt32 budget_size, const char *param, SceUInt32 process_attr, Ptr<const void> option) {
+    TRACY_FUNC(sceAppMgrLaunchAppByPath4, path, title_id, budget_size, param, process_attr, option);
+    // Only one process can run. With a success the system shell would wait for the app forever.
+    LOG_WARN("Can't launch {} next to the running app", path ? path : "");
+    return RET_ERROR(SCE_APPMGR_ERROR_APP_NOT_FOUND);
 }
 
 EXPORT(int, sceAppMgrLaunchAppByUri) {
@@ -577,7 +591,9 @@ EXPORT(int, sceAppMgrReceiveEventNum, SceUInt32 *eventNum) {
 
 EXPORT(int, sceAppMgrReceiveNotificationRequestForShell) {
     TRACY_FUNC(sceAppMgrReceiveNotificationRequestForShell);
-    return UNIMPLEMENTED();
+    // With a success the system shell shows an empty notification
+    STUBBED("No queued notification requests");
+    return SCE_APPMGR_ERROR_NO_NOTIFICATION;
 }
 
 EXPORT(int, sceAppMgrReceiveShellEvent) {

@@ -53,6 +53,8 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #if defined(__aarch64__) && defined(__APPLE__)
@@ -83,8 +85,21 @@ bool read_file(const VitaIoDevice device, FileBuffer &buf, const fs::path &vita_
     return fs_utils::read_data(host_file_path, buf);
 }
 
+// The device an app is on and its folder there
+static std::pair<VitaIoDevice, std::string> locate_app(const std::string &app_path) {
+    if (const auto device = device::get_device(app_path); device != VitaIoDevice::_INVALID)
+        return { device, device::remove_device_from_path(app_path, device) };
+    return { VitaIoDevice::ux0, "app/" + app_path };
+}
+
+fs::path get_app_dir(const fs::path &vita_fs_path, const std::string &app_path) {
+    const auto [device, path] = locate_app(app_path);
+    return device::construct_emulated_path(device, path, vita_fs_path);
+}
+
 bool read_app_file(FileBuffer &buf, const fs::path &vita_fs_path, const std::string &app_path, const fs::path &vfs_file_path) {
-    return read_file(VitaIoDevice::ux0, buf, vita_fs_path, fs::path("app") / app_path / vfs_file_path);
+    // A guest path with a root stays in the folder of the app
+    return fs_utils::read_data(get_app_dir(vita_fs_path, app_path) / vfs_file_path.relative_path(), buf);
 }
 
 SceSize get_directory_used_size(const VitaIoDevice device, const std::string &vfs_path, const fs::path &vita_fs_path) {
@@ -187,7 +202,7 @@ void io_deinit(IOState &io) {
 
 void init_device_paths(IOState &io) {
     io.device_paths.savedata0 = "user/" + io.user_id + "/savedata/" + io.savedata;
-    io.device_paths.app0 = "app/" + io.app_path;
+    std::tie(io.device_paths.app0_device, io.device_paths.app0) = vfs::locate_app(io.app_path);
     io.device_paths.addcont0 = "addcont/" + io.addcont;
     io.device_paths.cache0.clear();
 }
@@ -199,7 +214,8 @@ bool init_savedata_app_path(IOState &io, const fs::path &vita_fs_path) {
 
     fs::create_directories(user_id_path);
     fs::create_directories(savedata_path);
-    fs::create_directories(savedata_game_path);
+    if (!io.is_system_shell())
+        fs::create_directories(savedata_game_path);
 
     // The user directories the AppMgr mounts hand out
     const fs::path ur0_user_id_path{ vita_fs_path / "ur0" / "user" / io.user_id };
@@ -215,8 +231,8 @@ bool find_case_isens_path(IOState &io, VitaIoDevice &device, const fs::path &tra
 
     switch (device) {
     case VitaIoDevice::app0: {
-        std::string app_id = translated_path.string().substr(0, 14);
-        final_path = system_path.string().substr(0, system_path.string().find(app_id)) + app_id;
+        const std::string &app_dir = io.device_paths.app0;
+        final_path = system_path.string().substr(0, system_path.string().find(app_dir)) + app_dir;
         break;
     }
     case VitaIoDevice::addcont0: {
@@ -273,9 +289,9 @@ std::string translate_path(const char *path, VitaIoDevice &device, const IOState
         device = VitaIoDevice::ux0;
         break;
     }
-    case VitaIoDevice::app0: { // Redirect app0: to ux0:app/<title_id>
+    case VitaIoDevice::app0: { // Redirect app0: to ux0:app/<title_id>, or to the folder of a firmware app
         relative_path = device::remove_device_from_path(relative_path, device, device_paths.app0);
-        device = VitaIoDevice::ux0;
+        device = device_paths.app0_device;
         break;
     }
     case VitaIoDevice::addcont0: { // Redirect addcont0: to ux0:addcont/<title_id>

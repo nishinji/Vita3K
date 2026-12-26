@@ -23,12 +23,14 @@ enum SceAppMgrErrorCode : uint32_t {
     SCE_APPMGR_ERROR_INVALID_PARAMETER = 0x80800001, //!< Invalid parameter (NULL)
     SCE_APPMGR_ERROR_INVALID_PARAMETER2 = 0x80801000, //!< Invalid parameter (wrong value)
     SCE_APPMGR_ERROR_BUSY = 0x80802000, //!< Busy
+    SCE_APPMGR_ERROR_APP_NOT_FOUND = 0x80802012, //!< No app with this name is running
     SCE_APPMGR_ERROR_STATE = 0x80802013, //!< Invalid state
     SCE_APPMGR_ERROR_APP_PARAM_READ = 0x80802015, //!< The app param was already read
     SCE_APPMGR_ERROR_NULL_POINTER = 0x80802016, //!< NULL pointer
     SCE_APPMGR_ERROR_INVALID = 0x8080201A, //!< Invalid param
     SCE_APPMGR_ERROR_TOO_LONG_ARGV = 0x8080201D, //!< argv is too long
     SCE_APPMGR_ERROR_INVALID_SELF_PATH = 0x8080201E, //!< Invalid SELF path
+    SCE_APPMGR_ERROR_NO_NOTIFICATION = 0x80802024, //!< No notification request is queued
     SCE_APPMGR_ERROR_BGM_PORT_BUSY = 0x80803000 //!< BGM port was occupied and could not be secured
 };
 
@@ -50,6 +52,27 @@ typedef struct SceAppMgrAppState {
     SceBool isSystemUiOverlaid; //!< Truth-value of UI overlaid of system software
     SceUInt8 reserved[128 - sizeof(SceUInt32) * 2 - sizeof(SceBool)]; //!< Reserved area
 } SceAppMgrAppState;
+
+struct SceAppMgrAppStatus { // size is 0x80
+    SceUInt32 launch_source_pid;
+    SceUInt32 launch_mode;
+    SceUInt32 protection_mode;
+    char app_name[32];
+    SceUInt32 param_delivery_handled;
+    SceUID app_id;
+    SceUID pid;
+    SceUInt32 activated;
+    SceUInt32 process_run_requested;
+    SceUInt32 unk_40[4];
+    char bgm_proxy_app_name[32];
+    SceUInt8 launch_origin;
+    SceUInt8 budget_type;
+    SceUInt8 unk_72[2];
+    SceUInt32 process_attr;
+    SceUInt32 system_orientation;
+    SceUInt32 recommended_orientation_activated;
+};
+static_assert(sizeof(SceAppMgrAppStatus) == 0x80);
 
 typedef struct SceAppMgrLoadExecOptParam {
     int reserved[256 / 4]; //!< Reserved area

@@ -142,6 +142,14 @@ Ptr<void> get_client_vtable(KernelState &kernel, MemState &mem) {
     return kernel.client_vtable;
 }
 
+Ptr<void> get_server_vtable(KernelState &kernel, MemState &mem) {
+    if (!kernel.server_vtable)
+        // These NIDs are made up, the shell only calls the functions through the table. The second
+        // entry is not known, and the shell never calls it.
+        kernel.server_vtable = create_vtable({ 0x5E1F0001, 0x5E1F0001, 0x5E1F0002 }, mem); // destroy, unknown, runEventLoop
+    return kernel.server_vtable;
+}
+
 static void log_import_call(char emulation_level, uint32_t nid, SceUID thread_id, const std::unordered_set<uint32_t> &nid_blacklist, Address lr) {
     if (!nid_blacklist.contains(nid)) {
         const char *const name = import_name(nid);
@@ -351,9 +359,9 @@ static ModuleStatus run_module_entry(EmuEnvState &emuenv, const KernelModule &mo
             priority = param.priority;
             stack_size = param.stack_size;
             affinity = param.cpu_affinity_mask;
-            if (!is_user_priority(priority))
+            if (!is_user_priority(priority, emuenv.io.is_system_shell()))
                 return std::unexpected(SCE_KERNEL_ERROR_ILLEGAL_PRIORITY);
-            if (affinity & ~SCE_KERNEL_CPU_MASK_USER_ALL)
+            if (affinity & ~allowed_cpu_mask(emuenv.io.is_system_shell()))
                 return std::unexpected(SCE_KERNEL_ERROR_ILLEGAL_CPU_AFFINITY_MASK);
             if (stack_size == 0 || stack_size > SCE_KERNEL_THREAD_STACK_SIZE_MAX)
                 return std::unexpected(SCE_KERNEL_ERROR_ILLEGAL_STACK_SIZE);

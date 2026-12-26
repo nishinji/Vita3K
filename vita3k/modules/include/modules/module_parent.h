@@ -74,6 +74,7 @@ void load_taihen_plugins_for_title(EmuEnvState &emuenv, const std::string &title
 
 Ptr<void> create_vtable(const std::vector<uint32_t> &nids, MemState &mem);
 Ptr<void> get_client_vtable(KernelState &kernel, MemState &mem);
+Ptr<void> get_server_vtable(KernelState &kernel, MemState &mem);
 
 // Sets the app's Game part size and makes the system font blocks
 void init_app_memory(EmuEnvState &emuenv);

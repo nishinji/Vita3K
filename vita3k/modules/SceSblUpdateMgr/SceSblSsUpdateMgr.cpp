@@ -15,7 +15,21 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <kernel/types.h>
 #include <module/module.h>
+
+#include <util/tracy.h>
+
+TRACY_MODULE_NAME(SceSblSsUpdateMgr);
+
+struct SceSblUsSpkgInfo { // size is 0x10
+    SceSize size;
+    SceUInt32 version;
+    SceUInt32 unk_08[2];
+};
+
+// The package of sa0, installed in the factory
+constexpr SceInt32 SCE_SBL_US_SPKG_TYPE_MANUFACTURING = 23;
 
 EXPORT(int, sceSblUsAllocateBuffer) {
     return UNIMPLEMENTED();
@@ -37,8 +51,17 @@ EXPORT(int, sceSblUsGetExtractSpackage) {
     return UNIMPLEMENTED();
 }
 
-EXPORT(int, sceSblUsGetSpkgInfo) {
-    return UNIMPLEMENTED();
+EXPORT(int, sceSblUsGetSpkgInfo, SceInt32 package_type, SceSblUsSpkgInfo *info) {
+    TRACY_FUNC(sceSblUsGetSpkgInfo, package_type, info);
+    if (!info)
+        return RET_ERROR(SCE_KERNEL_ERROR_INVALID_ARGUMENT);
+    *info = { .size = sizeof(*info) };
+    // The system shell doesn't start with any other version of it
+    if (package_type == SCE_SBL_US_SPKG_TYPE_MANUFACTURING)
+        info->version = 0x01000010;
+    else
+        STUBBED("No version");
+    return 0;
 }
 
 EXPORT(int, sceSblUsGetStatus) {

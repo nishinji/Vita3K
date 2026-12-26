@@ -23,6 +23,7 @@
 #include <kernel/memory.h>
 #include <kernel/object_store.h>
 #include <kernel/sync_primitives.h>
+#include <kernel/thread/run_turns.h>
 #include <kernel/types.h>
 #include <mem/allocator.h>
 #include <mem/ptr.h>
@@ -218,6 +219,8 @@ struct KernelState {
     ModuleUidByNid module_uid_by_nid;
 
     bool cpu_opt;
+    // For the system shell, whose threads share data without a lock and rely on their priorities
+    RunTurns run_turns;
     CorenumAllocator corenum_allocator;
     CallImportFunc call_import;
 
@@ -239,6 +242,7 @@ struct KernelState {
     // The addresses libkernel registers, each one keeps the first address it gets
     std::array<Address, LIBKERNEL_ADDRESS_COUNT> libkernel_addresses{};
     Ptr<void> client_vtable = Ptr<void>(0);
+    Ptr<void> server_vtable = Ptr<void>(0);
     Ptr<Address> shellsvc_client = Ptr<Address>(0);
     Ptr<void> libc_dso_handle_main = Ptr<void>(0);
     // The stack canary every thread gets in TLS slot 7. The console makes one for each process from

@@ -20,6 +20,7 @@
 
 #include "module/load_module.h"
 
+#include <app/functions.h>
 #include <cheat/functions.h>
 #include <config/state.h>
 #include <ctime>
@@ -552,6 +553,8 @@ static ExitCode load_app_impl(SceUID &main_module_id, EmuEnvState &emuenv, const
     emuenv.kernel.process_exit_callback = [&emuenv](int res, std::optional<AppLaunchRequest> relaunch) {
         emuenv.post_app_launch_request(relaunch.value_or(AppLaunchRequest{ .reason = AppLaunchReason::ProcessExit, .exit_code = res }));
     };
+    emuenv.kernel.run_turns.enabled = emuenv.io.is_system_shell();
+    app::init_registry(emuenv);
     if (!emuenv.kernel.init(emuenv.mem, call_import, emuenv.cfg.current_config.cpu_opt)) {
         LOG_WARN("Failed to init kernel!");
         return KernelInitFailed;
@@ -669,7 +672,7 @@ static ExitCode load_app_impl(SceUID &main_module_id, EmuEnvState &emuenv, const
             process_preload_disabled = *preload_disabled_ptr.get(emuenv.mem);
         }
     }
-    const auto module_app_path{ emuenv.vita_fs_path / "ux0/app" / emuenv.io.app_path / "sce_module" };
+    const auto module_app_path{ vfs::get_app_dir(emuenv.vita_fs_path, emuenv.io.app_path) / "sce_module" };
 
     std::vector<std::string> lib_load_list = {};
     // todo: check if module is imported
@@ -780,7 +783,7 @@ ExitCode load_app(int32_t &main_module_id, EmuEnvState &emuenv) {
 
 ExitCode load_app(int32_t &main_module_id, EmuEnvState &emuenv, const AppLaunchRequest &launch_request) {
     if (load_app_impl(main_module_id, emuenv, launch_request) != Success) {
-        std::string message = fmt::format(fmt::runtime(lang::get(lang::str::load_app_failed_msg)), emuenv.vita_fs_path / "ux0/app" / emuenv.io.app_path / emuenv.self_path);
+        std::string message = fmt::format(fmt::runtime(lang::get(lang::str::load_app_failed_msg)), vfs::get_app_dir(emuenv.vita_fs_path, emuenv.io.app_path) / emuenv.self_path);
         LOG_ERROR(message);
         return ModuleLoadFailed;
     }

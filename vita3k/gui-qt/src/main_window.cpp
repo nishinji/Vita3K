@@ -481,6 +481,8 @@ void MainWindow::initialize() {
         this, &MainWindow::on_install_zip_triggered);
     connect(m_ui->install_license_action, &QAction::triggered,
         this, &MainWindow::on_install_license_triggered);
+    connect(m_ui->boot_shell_action, &QAction::triggered,
+        this, &MainWindow::on_boot_shell_triggered);
     connect(m_ui->exit_action, &QAction::triggered, this, &QWidget::close);
 
     connect(m_ui->debug_threads_action, &QAction::triggered, this, [this] { open_debug_widget(DebugWidget::Threads); });
@@ -665,6 +667,15 @@ void MainWindow::on_install_license_triggered() {
     auto *dlg = new LicenseInstallDialog(emuenv, this);
     connect(dlg, &QDialog::finished, dlg, &QObject::deleteLater);
     dlg->exec();
+}
+
+void MainWindow::on_boot_shell_triggered() {
+    if (!app::is_system_shell_installed(emuenv)) {
+        QMessageBox::warning(this, tr("Boot PS Vita OS (VSH)"),
+            tr("The PS Vita system shell was not found.\nInstall the main firmware and try again."));
+        return;
+    }
+    boot_game(app::SYSTEM_SHELL_APP_PATH);
 }
 
 void MainWindow::on_install_finished() {

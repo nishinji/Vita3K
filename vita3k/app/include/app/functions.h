@@ -34,6 +34,10 @@ class Root;
 
 namespace app {
 
+/// The home screen of the firmware (VSH), given as an app path to launch it
+inline constexpr const char *SYSTEM_SHELL_APP_PATH = "vs0:vsh/shell";
+inline constexpr const char *SYSTEM_SHELL_SELF_PATH = "shell.self";
+
 struct LaunchRuntimeMetrics {
     bool tracking_started = false;
     std::chrono::steady_clock::time_point last_fps_time{};
@@ -96,6 +100,9 @@ void ensure_camera_defaults(Config &cfg);
 std::vector<std::string> get_available_camera_names();
 std::vector<AdhocAddressOption> get_available_adhoc_address_options();
 
+bool is_system_shell_installed(const EmuEnvState &emuenv);
+/// Loads the registry for the system shell. Any other app gets 0 for each value.
+void init_registry(EmuEnvState &emuenv);
 bool set_app_info(EmuEnvState &emuenv, const std::string &app_path);
 void reset_controller_binding(EmuEnvState &emuenv);
 void reset_perf_metrics(EmuEnvState &emuenv);

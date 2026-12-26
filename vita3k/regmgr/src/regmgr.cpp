@@ -15,7 +15,9 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <regex>
 #include <regmgr/functions.h>
 #include <sstream>
@@ -323,7 +325,9 @@ void get_bin_value(RegMgrState &regmgr, const std::string &category, const std::
     std::lock_guard<std::mutex> lock(regmgr.mutex);
     const auto &sys = regmgr.system_dreg[fix_category(category)][name];
 
-    memcpy(buf, sys.data(), bufSize);
+    const size_t size = std::min<size_t>(bufSize, sys.size());
+    std::copy_n(sys.data(), size, static_cast<char *>(buf));
+    memset(static_cast<char *>(buf) + size, 0, bufSize - size);
 }
 
 void set_bin_value(RegMgrState &regmgr, const std::string &category, const std::string &name, const void *buf, const uint32_t bufSize) {
@@ -344,9 +348,13 @@ int32_t get_int_value(RegMgrState &regmgr, const std::string &category, const st
 
     std::lock_guard<std::mutex> lock(regmgr.mutex);
 
-    const auto cat = fix_category(category);
+    const auto &value = regmgr.system_dreg[fix_category(category)][name];
+    if (value.size() < sizeof(uint32_t)) {
+        LOG_ERROR("No integer in {} {}", category, name);
+        return 0;
+    }
 
-    return byte_swap(*reinterpret_cast<const uint32_t *>(regmgr.system_dreg[cat][name].data()));
+    return byte_swap(*reinterpret_cast<const uint32_t *>(value.data()));
 }
 
 void set_int_value(RegMgrState &regmgr, const std::string &category, const std::string &name, const int32_t value) {
@@ -355,7 +363,10 @@ void set_int_value(RegMgrState &regmgr, const std::string &category, const std::
 
     std::lock_guard<std::mutex> lock(regmgr.mutex);
 
-    *reinterpret_cast<int32_t *>(regmgr.system_dreg[fix_category(category)][name].data()) = byte_swap(value);
+    auto &entry = regmgr.system_dreg[fix_category(category)][name];
+    if (entry.size() < sizeof(int32_t))
+        entry.resize(sizeof(int32_t));
+    *reinterpret_cast<int32_t *>(entry.data()) = byte_swap(value);
 
     save_system_dreg(regmgr);
 }

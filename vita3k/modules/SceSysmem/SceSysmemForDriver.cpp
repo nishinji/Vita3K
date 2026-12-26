@@ -353,8 +353,11 @@ EXPORT(int, ksceKernelMemRangeRetainWithPerm) {
     return UNIMPLEMENTED();
 }
 
-EXPORT(int, ksceKernelMemcpyKernelToUser) {
-    return UNIMPLEMENTED();
+EXPORT(int, ksceKernelMemcpyKernelToUser, Ptr<void> dst, Ptr<const void> src, SceSize len) {
+    if (!dst || !src || !is_writable_addr_len(emuenv.mem, dst.address(), len) || !is_valid_addr_len(emuenv.mem, src.address(), len))
+        return SCE_KERNEL_ERROR_ILLEGAL_ADDR;
+    memcpy(dst.get(emuenv.mem), src.get(emuenv.mem), len);
+    return 0;
 }
 
 EXPORT(int, ksceKernelMemcpyKernelToUserForPid) {

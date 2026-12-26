@@ -17,12 +17,18 @@
 
 #include <module/module.h>
 
+#include <util/tracy.h>
+TRACY_MODULE_NAME(SceSblPmMgr);
+
 EXPORT(int, sceSblPmMgrAuthEtoI) {
     return UNIMPLEMENTED();
 }
 
-EXPORT(int, sceSblPmMgrGetCurrentMode) {
-    return UNIMPLEMENTED();
+EXPORT(int, sceSblPmMgrGetCurrentMode, SceUInt8 *mode) {
+    TRACY_FUNC(sceSblPmMgrGetCurrentMode, mode);
+    // The system shell shows a label in the manufacturing mode
+    *mode = 0;
+    return STUBBED("Not in the manufacturing mode");
 }
 
 EXPORT(int, sceSblPmMgrGetProductModeForUser) {
