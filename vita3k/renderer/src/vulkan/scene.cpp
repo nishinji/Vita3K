@@ -585,13 +585,20 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         && context.record.front_side_fragment_program_mode != SCE_GXM_FRAGMENT_PROGRAM_DISABLED && gxm_fragment_program.is_enabled;
     const bool masked_fetch = uses_framebuffer_fetch && context.state.features.should_use_shader_interlock()
         && context.state.features.use_mask_bit && context.render_target->mask_may_reject;
-    const bool ordered_fetch = masked_fetch && !context.state.support_rasterized_order_access;
+    // A barrier only orders the draws: when primitives of the same draw overlap, a fragment can read the color from before
+    // an earlier primitive of the draw. With high accuracy, draw each primitive on its own with a barrier in between
+    const bool attachment_fetch = uses_framebuffer_fetch && context.state.features.direct_fragcolor && !context.record.skip_color_output;
+    const size_t vertices_per_primitive = type == SCE_GXM_PRIMITIVE_POINTS ? 1 : (type == SCE_GXM_PRIMITIVE_LINES ? 2 : 3);
+    const bool ordered_fetch = !context.state.support_rasterized_order_access
+        && (masked_fetch || (attachment_fetch && config.current_config.high_accuracy && count * instance_count > vertices_per_primitive));
     if (context.shader_hints.masked_framebuffer_fetch != masked_fetch) {
         context.shader_hints.masked_framebuffer_fetch = masked_fetch;
         context.refresh_pipeline = true;
     }
     std::optional<OrderedMaskIndices> ordered_indices;
-    if (ordered_fetch && (type == SCE_GXM_PRIMITIVE_TRIANGLE_STRIP || type == SCE_GXM_PRIMITIVE_TRIANGLE_FAN)) {
+    // Any three indices in a row are a triangle of a strip, though every other one is then wound the other way around
+    const bool faces_matter = context.record.cull_mode != SCE_GXM_CULL_NONE || context.record.two_sided == SCE_GXM_TWO_SIDED_ENABLED;
+    if (ordered_fetch && (type == SCE_GXM_PRIMITIVE_TRIANGLE_FAN || (type == SCE_GXM_PRIMITIVE_TRIANGLE_STRIP && faces_matter))) {
         ordered_indices = prepare_ordered_mask_indices(context, type, format, indices, count, mem);
         type = SCE_GXM_PRIMITIVE_TRIANGLES;
     }
@@ -695,7 +702,7 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         context.last_draw_was_framebuffer_fetch = uses_interlock;
     }
     // nothing can observe the color when the previous draws did not write any
-    if (uses_framebuffer_fetch && (masked_fetch || (context.state.features.direct_fragcolor && !context.record.skip_color_output)))
+    if (!ordered_fetch && (masked_fetch || attachment_fetch))
         framebuffer_fetch_barrier(context);
 
     const auto depth_format = context.record.depth_stencil_surface.get_format();
@@ -990,12 +997,11 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
             if (count)
                 context.render_cmd.bindIndexBuffer(ordered_indices->buffer, ordered_indices->offset, index_type);
         }
-        const uint32_t vertices_per_primitive = type == SCE_GXM_PRIMITIVE_POINTS ? 1U : type == SCE_GXM_PRIMITIVE_LINES ? 2U
-                                                                                                                        : 3U;
+        const size_t stride = type == SCE_GXM_PRIMITIVE_TRIANGLE_STRIP ? 1 : vertices_per_primitive;
         for (uint32_t instance = 0; instance < instance_count; ++instance) {
-            for (size_t first = 0; first + vertices_per_primitive <= count; first += vertices_per_primitive) {
+            for (size_t first = 0; first + vertices_per_primitive <= count; first += stride) {
                 framebuffer_fetch_barrier(context);
-                context.render_cmd.drawIndexed(vertices_per_primitive, 1, static_cast<uint32_t>(first), base_vertex, instance);
+                context.render_cmd.drawIndexed(static_cast<uint32_t>(vertices_per_primitive), 1, static_cast<uint32_t>(first), base_vertex, instance);
             }
         }
     } else {
